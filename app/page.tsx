@@ -44,14 +44,14 @@ export default function Home() {
       {tab === "map" && (
         <div>
           <div style={{ position: "relative" }}>
-            <MapView stores={filtered} selected={selected?.id ?? null} onSelect={setSelected} height="54dvh" />
-            <div style={{ position: "absolute", top: 12, left: 12, right: 12, zIndex: 600 }}>
+            <MapView stores={filtered} selected={selected?.id ?? null} onSelect={setSelected} height="50dvh" />
+            <div style={{ position: "absolute", top: 10, left: 10, right: 10, zIndex: 600 }}>
               <div className="searchbar">
                 <span>🔍</span>
                 <input placeholder="দোকান, পণ্য বা এলাকা খুঁজুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
-                {query && <button onClick={() => setQuery("")} style={{ border: 0, background: "#E5E5EA", borderRadius: "50%", width: 24, height: 24, fontWeight: 800 }}>✕</button>}
+                {query && <button onClick={() => setQuery("")} style={{ border: 0, background: "#E5E5EA", borderRadius: "50%", width: 22, height: 22, fontWeight: 800 }}>✕</button>}
               </div>
-              <div className="chips" style={{ marginTop: 8 }}>
+              <div className="chips" style={{ marginTop: 6 }}>
                 {["All", ...CATEGORIES].map((c) => (
                   <button key={c} className={`chip ${cat === c ? "active" : ""}`} onClick={() => setCat(c)}>
                     {c === "All" ? "সব" : CAT_BN[c]}
@@ -60,9 +60,9 @@ export default function Home() {
               </div>
             </div>
           </div>
-          <div className="pad" style={{ paddingTop: 14 }}>
+          <div className="pad" style={{ paddingTop: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-              <h1 className="large-title" style={{ fontSize: 26 }}>BazarMap BD</h1>
+              <h1 className="large-title" style={{ fontSize: 24 }}>BazarMap BD</h1>
               <span className="pill pill-green">● {bn(filtered.length)}টি দোকান</span>
             </div>
             <p className="subtitle">Pin-এ click করে দোকান দেখুন, WhatsApp-এ সরাসরি message করুন।</p>
@@ -76,7 +76,7 @@ export default function Home() {
         <div className="pad">
           <h1 className="large-title">দোকানসমূহ</h1>
           <p className="subtitle">সারা বাংলাদেশের দোকান এক জায়গায়</p>
-          <div className="searchbar" style={{ boxShadow: "0 1px 3px rgba(0,0,0,.06)", marginBottom: 12 }}>
+          <div className="searchbar" style={{ boxShadow: "0 1px 3px rgba(0,0,0,.06)", marginBottom: 10 }}>
             <span>🔍</span>
             <input placeholder="দোকান, পণ্য বা এলাকা খুঁজুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
@@ -85,7 +85,7 @@ export default function Home() {
               <button key={c} className={`chip ${cat === c ? "active" : ""}`} onClick={() => setCat(c)}>{c === "All" ? "সব" : CAT_BN[c]}</button>
             ))}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
             <div className="field" style={{ margin: 0 }}>
               <select value={district} onChange={(e) => setDistrict(e.target.value)}>
                 <option>সব জেলা</option>
@@ -128,18 +128,18 @@ function StoreList({ stores, loading, onSelect }: { stores: Store[]; loading: bo
   if (loading) return <div className="empty">দোকান লোড হচ্ছে…</div>;
   if (!stores.length) return <div className="empty">কোনো দোকান পাওয়া যায়নি।<br />অন্য শব্দ দিয়ে খুঁজে দেখুন, অথবা নিজের দোকান যোগ করুন!</div>;
   return (
-    <div style={{ display: "grid", gap: 12 }}>
+    <div style={{ display: "grid", gap: 10 }}>
       {stores.map((s) => (
         <div key={s.id} className="store-card" onClick={() => onSelect(s)}>
           <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)` }}>{s.name.trim()[0]}</div>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 800, fontSize: 16, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <div style={{ fontWeight: 800, fontSize: 15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {s.name} {s.verified && <span style={{ color: "#007AFF" }}>✔</span>}
             </div>
-            <div style={{ color: "#8E8E93", fontSize: 13, fontWeight: 600 }}>
+            <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
               {s.area}, {s.district} · {CAT_BN[s.category] || s.category} · {bn(s.product_count)}টি পণ্য
             </div>
-            <div style={{ display: "flex", gap: 6, marginTop: 7, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 5, marginTop: 6, flexWrap: "wrap" }}>
               <span className="pill pill-gold">★ {bn(s.rating || "—")}</span>
               <span className={`pill ${isOpenNow() ? "pill-green" : "pill-red"}`}>{isOpenNow() ? "খোলা" : "বন্ধ"}</span>
               <span className="pill pill-gray">{TYPE_BN[s.type]}</span>
@@ -147,7 +147,7 @@ function StoreList({ stores, loading, onSelect }: { stores: Store[]; loading: bo
               {s.is_demo && <span className="pill pill-gray">ডেমো</span>}
             </div>
           </div>
-          <div style={{ color: "#C7C7CC", fontSize: 20, alignSelf: "center" }}>›</div>
+          <div style={{ color: "#C7C7CC", fontSize: 18, alignSelf: "center" }}>›</div>
         </div>
       ))}
     </div>
@@ -268,28 +268,28 @@ function MyStores({ onSelect, flash, reload, goAdd }: { onSelect: (s: Store) => 
       {loading ? <div className="empty">লোড হচ্ছে…</div> :
         mine.length === 0 ? (
           <div className="empty">
-            <div style={{ fontSize: 52 }}>🏪</div>
+            <div style={{ fontSize: 40 }}>🏪</div>
             এখনো কোনো দোকান যোগ করেননি।<br /><br />
-            <button className="btn btn-primary" style={{ maxWidth: 280 }} onClick={goAdd}>Free দোকান যোগ করুন</button>
+            <button className="btn btn-primary" style={{ maxWidth: 240 }} onClick={goAdd}>Free দোকান যোগ করুন</button>
           </div>
         ) : (
-          <div style={{ display: "grid", gap: 14 }}>
+          <div style={{ display: "grid", gap: 11 }}>
             {mine.map((s) => (
               <div key={s.id} className="card">
-                <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                   <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)` }}>{s.name.trim()[0]}</div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <b>{s.name}</b>
-                    <div style={{ color: "#8E8E93", fontSize: 13, fontWeight: 600 }}>{s.area}, {s.district} · {bn(s.product_count)}টি পণ্য · ★ {bn(s.rating || "—")}</div>
+                    <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>{s.area}, {s.district} · {bn(s.product_count)}টি পণ্য · ★ {bn(s.rating || "—")}</div>
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-                  <button className="btn btn-soft" style={{ padding: 11, fontSize: 14 }} onClick={() => onSelect(s)}>দোকান দেখুন</button>
-                  <button className="btn btn-primary" style={{ padding: 11, fontSize: 14 }} onClick={() => setOpenId(openId === s.id ? null : s.id)}>＋ পণ্য যোগ</button>
-                  <button className="btn btn-danger" style={{ padding: 11, fontSize: 14, width: 64 }} onClick={() => deleteStore(s)}>মুছুন</button>
+                <div style={{ display: "flex", gap: 7, marginTop: 12 }}>
+                  <button className="btn btn-soft" style={{ padding: "8px 10px", fontSize: 12.5, minHeight: 36 }} onClick={() => onSelect(s)}>দোকান দেখুন</button>
+                  <button className="btn btn-primary" style={{ padding: "8px 10px", fontSize: 12.5, minHeight: 36 }} onClick={() => setOpenId(openId === s.id ? null : s.id)}>＋ পণ্য যোগ</button>
+                  <button className="btn btn-danger" style={{ padding: "8px 10px", fontSize: 12.5, minHeight: 36, width: 58, flex: "0 0 auto" }} onClick={() => deleteStore(s)}>মুছুন</button>
                 </div>
                 {openId === s.id && (
-                  <div style={{ marginTop: 16 }}>
+                  <div style={{ marginTop: 13 }}>
                     <div className="field"><label>পণ্যের নাম *</label>
                       <input placeholder="যেমন: প্রিমিয়াম পাঞ্জাবি" value={prod.name} onChange={(e) => setProd({ ...prod, name: e.target.value })} /></div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -349,30 +349,30 @@ function More({ flash }: { flash: (ok: boolean, t: string) => void }) {
       <h1 className="large-title">আরও</h1>
       <p className="subtitle">BazarMap BD — বাংলাদেশের প্রতিটি দোকান, এক map-এ।</p>
 
-      <h2 style={{ margin: "20px 0 12px" }}>Seller Plan</h2>
+      <h2 style={{ margin: "16px 0 10px", fontSize: 19 }}>Seller Plan</h2>
       {plans.map((p) => (
         <div key={p.name} className={`price-card ${p.hot ? "featured" : ""}`}>
-          {p.hot && <span className="pill pill-gold" style={{ position: "absolute", top: 16, right: 16 }}>⭐ জনপ্রিয়</span>}
-          <b style={{ fontSize: 18 }}>{p.name}</b>
-          <div style={{ fontSize: 30, fontWeight: 800, margin: "6px 0" }}>
+          {p.hot && <span className="pill pill-gold" style={{ position: "absolute", top: 14, right: 14 }}>⭐ জনপ্রিয়</span>}
+          <b style={{ fontSize: 16.5 }}>{p.name}</b>
+          <div style={{ fontSize: 25, fontWeight: 800, margin: "4px 0" }}>
             {p.price === 0 ? "Free" : <>{taka(p.price)}<span style={{ fontSize: 15, color: "#8E8E93" }}>/মাস</span></>}
           </div>
-          {p.features.map((f) => <div key={f} style={{ padding: "4px 0", color: "#3A3A3C" }}><span className="check">✔</span>{f}</div>)}
+          {p.features.map((f) => <div key={f} style={{ padding: "3px 0", color: "#3A3A3C", fontSize: 14 }}><span className="check">✔</span>{f}</div>)}
           {p.price > 0 && (
-            <a className="btn btn-wa" style={{ display: "block", textAlign: "center", marginTop: 14 }}
+            <a className="btn btn-wa" style={{ display: "block", textAlign: "center", marginTop: 12 }}
                href={`https://wa.me/8801700000000?text=${encodeURIComponent(`আসসালামু আলাইকুম, BazarMap BD-তে ${p.name} plan নিতে চাই।`)}`}
                target="_blank" rel="noreferrer">WhatsApp-এ যোগাযোগ করে upgrade করুন</a>
           )}
         </div>
       ))}
 
-      <div className="card" style={{ marginTop: 20 }}>
-        <h3 style={{ marginTop: 0 }}>✔ Verified badge মানে কী?</h3>
-        <p style={{ color: "#3A3A3C", margin: 0 }}>Verified দোকান মানে BazarMap team দোকানটির তথ্য যাচাই করেছে। ক্রেতারা নিশ্চিন্তে কেনাকাটা করতে পারেন। কোনো দোকানে সমস্যা দেখলে shop page থেকে report করুন।</p>
+      <div className="card" style={{ marginTop: 16 }}>
+        <h3 style={{ marginTop: 0, fontSize: 16 }}>✔ Verified badge মানে কী?</h3>
+        <p style={{ color: "#3A3A3C", margin: 0, fontSize: 14, lineHeight: 1.55 }}>Verified দোকান মানে BazarMap team দোকানটির তথ্য যাচাই করেছে। ক্রেতারা নিশ্চিন্তে কেনাকাটা করতে পারেন। কোনো দোকানে সমস্যা দেখলে shop page থেকে report করুন।</p>
       </div>
 
-      <div className="card" style={{ marginTop: 14 }}>
-        <h3 style={{ marginTop: 0 }}>Admin</h3>
+      <div className="card" style={{ marginTop: 11 }}>
+        <h3 style={{ marginTop: 0, fontSize: 16 }}>Admin</h3>
         <div className="field"><input type="password" placeholder="Admin key" value={adminKey} onChange={(e) => setAdminKey(e.target.value)} /></div>
         <button className="btn btn-soft" onClick={loadAdmin}>দোকানের list দেখুন</button>
         {adminStores && (
@@ -380,10 +380,10 @@ function More({ flash }: { flash: (ok: boolean, t: string) => void }) {
             {adminStores.map((s) => (
               <div key={s.id} style={{ borderTop: ".5px solid #E5E5EA", paddingTop: 10 }}>
                 <b>{s.name}</b>
-                <div style={{ color: "#8E8E93", fontSize: 13, fontWeight: 600 }}>
+                <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
                   {s.area}, {s.district} · {bn(s.product_count)} পণ্য · {bn(s.report_count)} report {s.hidden ? "· লুকানো" : ""} {s.verified ? "· ✔" : ""} {s.featured ? "· ⭐" : ""}
                 </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
                   <button className="chip" onClick={() => act(s.id, s.hidden ? "approve" : "hide")}>{s.hidden ? "দেখান" : "লুকান"}</button>
                   <button className="chip" onClick={() => act(s.id, "verify")}>Verified</button>
                   <button className="chip" onClick={() => act(s.id, "feature")}>Featured</button>
@@ -395,7 +395,7 @@ function More({ flash }: { flash: (ok: boolean, t: string) => void }) {
         )}
       </div>
 
-      <p style={{ textAlign: "center", color: "#AEAEB2", fontSize: 13, marginTop: 24 }}>
+      <p style={{ textAlign: "center", color: "#AEAEB2", fontSize: 13, marginTop: 18 }}>
         BazarMap BD · Map © OpenStreetMap contributors
       </p>
     </div>

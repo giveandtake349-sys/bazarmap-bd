@@ -39,7 +39,7 @@ export default function MapView({ stores, selected, onSelect, height = "52dvh" }
       const icon = L.divIcon({
         className: "pin-wrap",
         html: `<div class="pin ${sel ? "selected" : ""}" style="background:${s.color}"><span>${s.name.trim()[0] || "দ"}</span></div>`,
-        iconSize: sel ? [46, 46] : [38, 38], iconAnchor: sel ? [23, 42] : [19, 35],
+        iconSize: sel ? [40, 40] : [32, 32], iconAnchor: sel ? [20, 37] : [16, 30],
       });
       const m = L.marker([s.lat, s.lng], { icon }).addTo(layerRef.current);
       m.on("click", () => cbRef.current(s));
@@ -77,7 +77,7 @@ export function PinPicker({ lat, lng, onPick }: { lat: number; lng: number; onPi
       const icon = L.divIcon({
         className: "pin-wrap",
         html: `<div class="pin selected" style="background:#FF3B30"><span>📍</span></div>`,
-        iconSize: [46, 46], iconAnchor: [23, 42],
+        iconSize: [40, 40], iconAnchor: [20, 37],
       });
       if (lat) markerRef.current = L.marker([lat, lng], { icon }).addTo(map);
       map.on("click", (e: any) => {
@@ -91,5 +91,5 @@ export function PinPicker({ lat, lng, onPick }: { lat: number; lng: number; onPi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return <div ref={ref} style={{ height: 240, width: "100%", borderRadius: 18, overflow: "hidden", zIndex: 0 }} />;
+  return <div ref={ref} style={{ height: 210, width: "100%", borderRadius: 16, overflow: "hidden", zIndex: 0 }} />;
 }

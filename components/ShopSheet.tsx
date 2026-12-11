@@ -41,24 +41,24 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
     <div className="sheet-wrap" onClick={onClose}>
       <div className="sheet" onClick={(e) => e.stopPropagation()} style={full ? { maxHeight: "96dvh" } : undefined}>
         <div className="handle" />
-        <div className="cover" style={{ background: gradient, height: full ? 190 : 120, borderRadius: "20px 20px 0 0" }}>
-          <button onClick={onClose} aria-label="বন্ধ করুন" style={{ position: "absolute", top: 12, right: 12, width: 34, height: 34, borderRadius: "50%", border: 0, background: "rgba(255,255,255,.92)", fontSize: 16, fontWeight: 800 }}>✕</button>
-          {store.featured && <span className="pill pill-gold" style={{ position: "absolute", top: 14, left: 14 }}>⭐ Featured</span>}
+        <div className="cover" style={{ background: gradient, height: full ? 132 : 96 }}>
+          <button onClick={onClose} aria-label="বন্ধ করুন" style={{ position: "absolute", top: 12, right: 12, width: 30, height: 30, borderRadius: "50%", border: 0, background: "rgba(255,255,255,.92)", fontSize: 16, fontWeight: 800 }}>✕</button>
+          {store.featured && <span className="pill pill-gold" style={{ position: "absolute", top: 12, left: 12 }}>⭐ Featured</span>}
         </div>
-        <div style={{ padding: "0 16px 8px" }}>
-          <div style={{ display: "flex", gap: 14, alignItems: "flex-end", marginTop: -34 }}>
-            <div className="avatar" style={{ background: gradient, width: 76, height: 76, fontSize: 34, borderRadius: 24, border: "4px solid #F2F2F7" }}>{store.name.trim()[0]}</div>
-            <div style={{ paddingBottom: 4, minWidth: 0 }}>
-              <div style={{ fontSize: 21, fontWeight: 800, lineHeight: 1.2 }}>
+        <div style={{ padding: "0 14px 8px" }}>
+          <div className="shop-head">
+            <div className="shop-logo" style={{ background: gradient }}>{store.name.trim()[0]}</div>
+            <div style={{ minWidth: 0 }}>
+              <div className="shop-name">
                 {store.name} {store.verified && <span style={{ color: "#007AFF" }} title="Verified">✔</span>}
               </div>
-              <div style={{ color: "#8E8E93", fontSize: 14, fontWeight: 600 }}>
+              <div className="shop-sub">
                 {store.area}, {store.district} · {CAT_BN[store.category] || store.category}
               </div>
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "14px 0" }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "12px 0" }}>
             <span className={`pill ${open ? "pill-green" : "pill-red"}`}>{open ? "● এখন খোলা" : "● এখন বন্ধ"}</span>
             <span className="pill pill-blue">{TYPE_BN[store.type]}</span>
             {store.is_demo && <span className="pill pill-gold">ডেমো দোকান</span>}
@@ -68,7 +68,7 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
           <div className="stat-tiles">
             <div className="stat"><b>★ {bn(store.rating || "—")}</b><span>{bn(reviews.length)}টি রিভিউ</span></div>
             <div className="stat"><b>{bn(products.length)}টি</b><span>পণ্য</span></div>
-            <div className="stat"><b style={{ fontSize: 14 }}>{store.hours}</b><span>খোলার সময়</span></div>
+            <div className="stat"><b style={{ fontSize: 12.5 }}>{store.hours}</b><span>খোলার সময়</span></div>
           </div>
 
           <div className="quick">
@@ -84,17 +84,17 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
             <>
               {products.length > 0 && (
                 <>
-                  <h3 style={{ margin: "10px 0" }}>জনপ্রিয় পণ্য</h3>
+                  <h3 style={{ margin: "12px 0 9px", fontSize: 16 }}>জনপ্রিয় পণ্য</h3>
                   <div className="prod-grid">
                     {products.slice(0, 2).map((p) => <ProductCard key={p.id} p={p} store={store} />)}
                   </div>
                 </>
               )}
-              <button className="btn btn-primary" style={{ margin: "16px 0 8px" }} onClick={() => setFull(true)}>দোকান খুলুন →</button>
+              <button className="btn btn-primary" style={{ margin: "14px 0 6px" }} onClick={() => setFull(true)}>দোকান খুলুন →</button>
             </>
           ) : (
             <>
-              <div className="seg" style={{ margin: "14px 0" }}>
+              <div className="seg" style={{ margin: "12px 0" }}>
                 <button className={tab === "products" ? "active" : ""} onClick={() => setTab("products")}>পণ্য</button>
                 <button className={tab === "about" ? "active" : ""} onClick={() => setTab("about")}>সম্পর্কে</button>
                 <button className={tab === "reviews" ? "active" : ""} onClick={() => setTab("reviews")}>রিভিউ</button>
@@ -122,19 +122,19 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
                 <div>
                   {reviews.length === 0 && <div className="empty">এখনো রিভিউ নেই। প্রথম রিভিউ দিন!</div>}
                   {reviews.map((r) => (
-                    <div key={r.id} className="card" style={{ marginBottom: 10, display: "flex", gap: 12 }}>
-                      <div className="avatar" style={{ background: gradient, width: 44, height: 44, fontSize: 19, borderRadius: 14 }}>{(r.author || "ক")[0]}</div>
+                    <div key={r.id} className="card" style={{ marginBottom: 9, display: "flex", gap: 10 }}>
+                      <div className="avatar" style={{ background: gradient, width: 38, height: 38, fontSize: 16, borderRadius: 12 }}>{(r.author || "ক")[0]}</div>
                       <div>
                         <b>{r.author}</b> <span className="stars">{stars(r.rating)}</span>
                         <div style={{ color: "#3A3A3C", marginTop: 2 }}>{r.text}</div>
                       </div>
                     </div>
                   ))}
-                  <div className="card" style={{ marginTop: 14 }}>
-                    <h3 style={{ marginTop: 0 }}>রিভিউ দিন</h3>
-                    <div style={{ fontSize: 30, marginBottom: 10 }}>
+                  <div className="card" style={{ marginTop: 12 }}>
+                    <h3 style={{ marginTop: 0, fontSize: 16 }}>রিভিউ দিন</h3>
+                    <div style={{ fontSize: 24, marginBottom: 8 }}>
                       {[1, 2, 3, 4, 5].map((n) => (
-                        <button key={n} onClick={() => setRev({ ...rev, rating: n })} style={{ border: 0, background: "none", fontSize: 30, color: n <= rev.rating ? "#FF9500" : "#D1D1D6", padding: 2 }}>★</button>
+                        <button key={n} onClick={() => setRev({ ...rev, rating: n })} style={{ border: 0, background: "none", fontSize: 24, color: n <= rev.rating ? "#FF9500" : "#D1D1D6", padding: 2 }}>★</button>
                       ))}
                     </div>
                     <div className="field"><input placeholder="আপনার নাম" value={rev.author} onChange={(e) => setRev({ ...rev, author: e.target.value })} /></div>
@@ -149,33 +149,37 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
         </div>
 
         <div className="actionbar">
-          <a href={`tel:+${store.whatsapp}`} className="btn btn-soft" style={{ width: 58, textAlign: "center", padding: "14px 0" }}>📞</a>
-          <a href={waLink(store)} target="_blank" rel="noreferrer" className="btn btn-wa" style={{ flex: 1, textAlign: "center" }}>💬 WhatsApp-এ Message করুন</a>
+          <a href={`tel:+${store.whatsapp}`} className="btn btn-soft" style={{ width: 48, flex: "0 0 auto" }}>📞</a>
+          <a href={waLink(store)} target="_blank" rel="noreferrer" className="btn btn-wa" style={{ flex: 1 }}>💬 WhatsApp-এ Message করুন</a>
         </div>
       </div>
     </div>
   );
 }
 
+const CAT_EMOJI: Record<string, string> = {
+  Fashion: "👕", Electronics: "🎧", Food: "🐟", Home: "🏠", Beauty: "💄", Grocery: "🛒", Services: "🔧",
+};
+
 function ProductCard({ p, store }: { p: Product; store: Store }) {
   return (
     <div className="prod">
-      <div className="prod-img" style={{ background: `linear-gradient(135deg, ${store.color}, ${store.color}88)` }}>
-        {p.image_url ? <img src={p.image_url} alt={p.name} /> : p.name.trim()[0]}
+      <div className="prod-img">
+        {p.image_url ? <img src={p.image_url} alt={p.name} /> : (CAT_EMOJI[store.category] || "🛍️")}
       </div>
-      <div style={{ padding: 12 }}>
-        <div style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.3 }}>{p.name}</div>
-        {p.description && <div style={{ color: "#8E8E93", fontSize: 13, marginTop: 2 }}>{p.description}</div>}
-        <div style={{ marginTop: 6 }}>
+      <div style={{ padding: "10px 11px 11px" }}>
+        <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.3 }}>{p.name}</div>
+        {p.description && <div style={{ color: "#8E8E93", fontSize: 12, marginTop: 2 }}>{p.description}</div>}
+        <div style={{ marginTop: 5 }}>
           <span className="price">{taka(p.price)}</span>
           {p.old_price && <span className="old-price">{taka(p.old_price)}</span>}
         </div>
-        <div style={{ margin: "8px 0" }}>
+        <div style={{ margin: "6px 0 8px" }}>
           {p.stock === "in" && <span className="pill pill-green">স্টকে আছে</span>}
           {p.stock === "low" && <span className="pill pill-gold">অল্প বাকি</span>}
           {p.stock === "out" && <span className="pill pill-red">স্টক শেষ</span>}
         </div>
-        <a href={waLink(store, p.name)} target="_blank" rel="noreferrer" className="btn btn-wa" style={{ display: "block", textAlign: "center", padding: "10px 8px", fontSize: 14, borderRadius: 13 }}>
+        <a href={waLink(store, p.name)} target="_blank" rel="noreferrer" className="btn btn-primary" style={{ minHeight: 34, padding: "7px 10px", fontSize: 12.5, borderRadius: 10 }}>
           অর্ডার / Message
         </a>
       </div>
