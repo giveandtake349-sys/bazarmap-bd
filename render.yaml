@@ -1,0 +1,17 @@
+# Render free web service — BazarMap BD
+services:
+  - type: web
+    name: bazarmap-bd
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_KEY
+        sync: false

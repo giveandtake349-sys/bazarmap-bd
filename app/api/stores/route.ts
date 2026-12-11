@@ -1,0 +1,80 @@
+import { NextResponse } from "next/server";
+import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, TYPES, DISTRICTS } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+
+const storeOut = (r: any) => ({
+  id: r.id, name: r.name, type: r.type, category: r.category, district: r.district, area: r.area,
+  whatsapp: r.whatsapp, facebook: r.facebook, description: r.description, hours: r.hours,
+  delivery_area: r.delivery_area, delivery_charge: r.delivery_charge,
+  lat: r.lat, lng: r.lng, color: r.color, verified: r.verified, featured: r.featured,
+  hidden: r.hidden, is_demo: r.is_demo, rating: Number(r.rating),
+  product_count: r.product_count ?? 0, review_count: r.review_count ?? 0,
+  product_names: r.product_names ?? "",
+});
+
+export async function GET(req: Request) {
+  await ensureDb();
+  const url = new URL(req.url);
+  const mine = url.searchParams.get("mine") === "1";
+  const owner = req.headers.get("x-owner-token") || "";
+  const p = pool();
+  if (mine) {
+    if (!owner) return NextResponse.json({ stores: [] });
+    const { rows } = await p.query(
+      `SELECT s.*, (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count,
+       (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count,
+       COALESCE((SELECT string_agg(name,' ') FROM products WHERE store_id=s.id),'') product_names
+       FROM stores s WHERE s.owner_hash=$1 ORDER BY s.created_at DESC`, [hash(owner)]);
+    return NextResponse.json({ stores: rows.map(storeOut) });
+  }
+  const { rows } = await p.query(
+    `SELECT s.*, (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count,
+     (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count,
+     COALESCE((SELECT string_agg(name,' ') FROM products WHERE store_id=s.id),'') product_names
+     FROM stores s WHERE s.hidden=FALSE ORDER BY s.featured DESC, s.rating DESC, s.created_at DESC LIMIT 500`);
+  return NextResponse.json({ stores: rows.map(storeOut) });
+}
+
+const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
+
+export async function POST(req: Request) {
+  await ensureDb();
+  const b = await req.json().catch(() => ({}));
+  if (b.website) return NextResponse.json({ error: "spam" }, { status: 400 }); // honeypot
+  const owner = req.headers.get("x-owner-token") || "";
+  if (owner.length < 16) return NextResponse.json({ error: "owner token required" }, { status: 400 });
+  if (!(await rateLimit(clientIp(req), "create_store", 5))) {
+    return NextResponse.json({ error: "অনেক বেশি চেষ্টা — এক ঘণ্টা পরে আবার চেষ্টা করুন" }, { status: 429 });
+  }
+  const name = clean(b.name, 80);
+  const type = TYPES.includes(b.type) ? b.type : "";
+  const category = CATEGORIES.includes(b.category) ? b.category : "";
+  const district = DISTRICTS.includes(b.district) ? b.district : "";
+  const area = clean(b.area, 80);
+  const whatsapp = clean(b.whatsapp, 20).replace(/[^\d]/g, "");
+  const facebook = clean(b.facebook, 200);
+  const lat = Number(b.lat), lng = Number(b.lng);
+  if (name.length < 3) return NextResponse.json({ error: "দোকানের নাম দিন" }, { status: 400 });
+  if (!type || !category || !district) return NextResponse.json({ error: "ধরন, ক্যাটাগরি ও জেলা বেছে নিন" }, { status: 400 });
+  if (!/^8801[3-9]\d{8}$/.test(whatsapp) && !/^01[3-9]\d{8}$/.test(whatsapp)) {
+    return NextResponse.json({ error: "সঠিক WhatsApp নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
+  }
+  if (!(lat > 20.4 && lat < 26.8 && lng > 87.9 && lng < 92.8)) {
+    return NextResponse.json({ error: "Map-এ দোকানের জায়গায় pin বসান" }, { status: 400 });
+  }
+  if (facebook && !/^https:\/\/(www\.)?(facebook\.com|fb\.com)\//.test(facebook)) {
+    return NextResponse.json({ error: "Facebook page link ঠিকমতো দিন" }, { status: 400 });
+  }
+  const wa = whatsapp.startsWith("880") ? whatsapp : "88" + whatsapp;
+  const colors = ["#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE", "#FF2D55", "#30B0C7", "#5856D6"];
+  const color = colors[Math.floor(Math.random() * colors.length)];
+  const { rows } = await pool().query(
+    `INSERT INTO stores (name,type,category,district,area,whatsapp,facebook,description,hours,delivery_area,delivery_charge,lat,lng,color,owner_hash)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+    [name, type, category, district, area, wa, facebook, clean(b.description, 500),
+     clean(b.hours, 60) || "সকাল ৯টা – রাত ১০টা", clean(b.delivery_area, 80),
+     Math.max(0, Math.min(1000, parseInt(b.delivery_charge) || 60)), lat, lng, color, hash(owner)]
+  );
+  return NextResponse.json({ store: storeOut(rows[0]) }, { status: 201 });
+}
