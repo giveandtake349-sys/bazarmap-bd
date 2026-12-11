@@ -165,3 +165,18 @@ a{color:#007AFF;text-decoration:none}
   display:flex;align-items:center;gap:10px;cursor:pointer;box-shadow:inset 0 0 0 .5px #E5E5EA}
 .delivery-option.active{background:#E8F3FF;box-shadow:inset 0 0 0 2px #007AFF}
 .delivery-option:disabled{opacity:.45;cursor:not-allowed}
+.signup-wrap{max-width:400px;margin:0 auto;text-align:center;padding-top:8px}
+.signup-logo{width:72px;height:72px;margin:0 auto 13px;border-radius:21px;font-size:36px;
+  background:linear-gradient(135deg,#007AFF,#5AC8FA);display:grid;place-items:center;
+  box-shadow:0 10px 26px rgba(0,122,255,.32)}
+.signup-title{font-size:23px;font-weight:800;letter-spacing:-.3px;margin:0}
+.signup-sub{color:#8E8E93;font-size:13.5px;font-weight:600;margin:4px 0 16px}
+.pin-boxes{display:flex;gap:9px;justify-content:center}
+.pin-boxes input{width:54px;height:58px;text-align:center;font-size:24px;font-weight:800;
+  border:0;background:#F2F2F7;border-radius:14px;outline:none;box-shadow:inset 0 0 0 .5px #D1D1D6}
+.pin-boxes input:focus{background:#fff;box-shadow:inset 0 0 0 2px #007AFF}
+.verify-info-box{background:#E8F3FF;color:#1C4E80;border-radius:14px;padding:11px 13px;
+  font-size:12.5px;font-weight:600;line-height:1.6;margin-top:12px;text-align:left}
+.link-btn{border:0;background:none;color:#007AFF;font-weight:800;font-size:13.5px;padding:0}
+.guest-link{border:0;background:none;color:#007AFF;font-weight:800;font-size:14.5px;margin-top:17px}
+.signup-note{color:#AEAEB2;font-size:12px;font-weight:600;margin-top:7px}

@@ -278,7 +278,8 @@ export default function Home() {
       {tab === "more" && (
         <More flash={flash} favStores={favStores} favProducts={favProducts}
           onToggleFav={toggleFav} onSelectStore={setSelected} onSelectProduct={setSelectedProduct}
-          pickDistrict={pickDistrict} districtCounts={districtCounts} />
+          pickDistrict={pickDistrict} districtCounts={districtCounts}
+          goAdd={() => setTab("add")} goGuest={() => setTab("map")} />
       )}
 
       {selected && (
@@ -833,11 +834,36 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   );
 }
 
-function CustomerAccount({ flash, onCancelOrder }: {
+function PinBoxes({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="pin-boxes">
+      {[0, 1, 2, 3].map((i) => (
+        <input key={i} id={`pin-${i}`} inputMode="numeric" type="password" maxLength={1}
+          value={value[i] || ""} aria-label={`PIN ${i + 1}`}
+          onChange={(e) => {
+            const d = e.target.value.replace(/[^\d]/g, "").slice(-1);
+            const next = (value.slice(0, i) + d + value.slice(i + 1)).slice(0, 4);
+            onChange(next);
+            if (d && i < 3) document.getElementById(`pin-${i + 1}`)?.focus();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Backspace" && !value[i] && i > 0) {
+              onChange(value.slice(0, i - 1));
+              document.getElementById(`pin-${i - 1}`)?.focus();
+            }
+          }} />
+      ))}
+    </div>
+  );
+}
+
+function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
   flash: (ok: boolean, t: string) => void; onCancelOrder: (o: Order) => void;
+  goAdd: () => void; goGuest: () => void;
 }) {
   const [acc, setAcc] = useState<{ customer: Customer; token: string } | null>(null);
   const [mode, setMode] = useState<"login" | "register">("register");
+  const [role, setRole] = useState<"customer" | "seller">("customer");
   const [f, setF] = useState({ name: "", phone: "", pin: "", district: "ঢাকা", address: "" });
   const [orders, setOrders] = useState<Order[]>([]);
   const [addresses, setAddresses] = useState<any[]>([]);
@@ -867,6 +893,7 @@ function CustomerAccount({ flash, onCancelOrder }: {
       localStorage.setItem("bm_customer", JSON.stringify(d));
       setAcc(d); loadMe(d.token);
       flash(true, mode === "register" ? "🎉 Account তৈরি হয়েছে!" : "স্বাগতম ফিরে আসায়!");
+      if (role === "seller") setTimeout(goAdd, 600);
     } else flash(false, d.error || "সমস্যা হয়েছে, আবার চেষ্টা করুন।");
   }
   function logout() {
@@ -908,37 +935,47 @@ function CustomerAccount({ flash, onCancelOrder }: {
   return (
     <div>
       {!acc ? (
-        <div className="card">
-          <b style={{ fontSize: 16 }}>👤 Customer Account (optional)</b>
-          <p style={{ color: "#636366", fontSize: 13, lineHeight: 1.55, margin: "6px 0 12px" }}>
-            Account ছাড়াই অর্ডার করা যায়। Account থাকলে অর্ডারের ইতিহাস, ঠিকানা আর পছন্দের তালিকা
-            এক জায়গায় থাকবে। শুধু মোবাইল নম্বর + ৪ সংখ্যার PIN — কোনো OTP লাগবে না।
-          </p>
-          <div className="seg" style={{ marginBottom: 12 }}>
-            <button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>নতুন account</button>
-            <button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Login</button>
+        <div className="signup-wrap">
+          <div className="signup-logo">🗺️</div>
+          <h2 className="signup-title">BazarMap BD-তে স্বাগতম</h2>
+          <p className="signup-sub">৬৪ জেলার দোকান, এক map-এ</p>
+          <div className="seg" style={{ marginBottom: 14 }}>
+            <button className={role === "customer" ? "active" : ""} onClick={() => setRole("customer")}>🛍️ Customer</button>
+            <button className={role === "seller" ? "active" : ""} onClick={() => setRole("seller")}>🏪 Seller</button>
           </div>
-          {mode === "register" && (
-            <div className="field"><label>আপনার নাম *</label>
-              <input placeholder="যেমন: রহিম উদ্দিন" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-          )}
-          <div className="field"><label>মোবাইল নম্বর *</label>
-            <input placeholder="01XXXXXXXXX" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
-          <div className="field"><label>৪ সংখ্যার PIN *</label>
-            <input placeholder="••••" inputMode="numeric" type="password" maxLength={4} value={f.pin}
-              onChange={(e) => setF({ ...f, pin: e.target.value.replace(/[^\d]/g, "") })} /></div>
-          {mode === "register" && (
-            <>
+          <div className="card" style={{ textAlign: "left" }}>
+            {mode === "register" && (
+              <div className="field"><label>আপনার নাম</label>
+                <input placeholder="যেমন: রহিম উদ্দিন" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+            )}
+            <div className="field"><label>WhatsApp নম্বর</label>
+              <input placeholder="01XXXXXXXXX" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+            {mode === "register" && (
               <div className="field"><label>আপনার জেলা</label>
                 <DistrictSelect value={f.district} onChange={(v) => setF({ ...f, district: v })} /></div>
-              <div className="field"><label>ঠিকানা (অর্ডারে auto বসবে)</label>
-                <textarea rows={2} placeholder="বাসা/হোল্ডিং, রোড, এলাকা" value={f.address}
-                  onChange={(e) => setF({ ...f, address: e.target.value })} /></div>
-            </>
-          )}
-          <button className="btn btn-primary" onClick={submit}>
-            {mode === "register" ? "Account তৈরি করুন" : "Login করুন"}
-          </button>
+            )}
+            <div className="field" style={{ marginBottom: 4 }}>
+              <label style={{ textAlign: "center" }}>৪ সংখ্যার PIN {mode === "register" ? "তৈরি করুন" : "দিন"}</label>
+              <PinBoxes value={f.pin} onChange={(v) => setF({ ...f, pin: v })} />
+            </div>
+            {role === "seller" && mode === "register" && (
+              <div className="verify-info-box">
+                🛡️ <b>Seller verification:</b> দোকান live হতে Facebook Page (৫০০+ followers)
+                অথবা Trade License লাগবে। NID/Passport দিলে ⭐ Verified Pro badge পাবেন (optional)।
+                Admin approve করলেই দোকান map-এ live হবে।
+              </div>
+            )}
+            <button className="btn btn-primary" style={{ marginTop: 12 }} onClick={submit}>
+              {mode === "login" ? "Login করুন" : role === "seller" ? "Seller Account খুলুন" : "Account খুলুন"}
+            </button>
+            <div style={{ textAlign: "center", marginTop: 12, fontSize: 13.5 }}>
+              {mode === "register"
+                ? <>আগে থেকে account আছে? <button className="link-btn" onClick={() => setMode("login")}>Login করুন</button></>
+                : <>নতুন এখানে? <button className="link-btn" onClick={() => setMode("register")}>Account খুলুন</button></>}
+            </div>
+          </div>
+          <button className="guest-link" onClick={goGuest}>Account ছাড়াই কেনাকাটা করুন →</button>
+          <p className="signup-note">Account ছাড়াও অর্ডার করা যায় — নাম, মোবাইল আর ঠিকানা দিলেই হবে।</p>
         </div>
       ) : (
         <>
@@ -1018,12 +1055,13 @@ function CustomerAccount({ flash, onCancelOrder }: {
   );
 }
 
-function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts }: {
+function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts, goAdd, goGuest }: {
   flash: (ok: boolean, t: string) => void;
   favStores: Set<number>; favProducts: Set<number>;
   onToggleFav: (type: "store" | "product", id: number) => void;
   onSelectStore: (s: Store) => void; onSelectProduct: (p: Product) => void;
   pickDistrict: (d: string) => void; districtCounts: Record<string, number>;
+  goAdd: () => void; goGuest: () => void;
 }) {
   const [section, setSection] = useState<"account" | "fav" | "orders" | "plans">("account");
   const [favData, setFavData] = useState<{ stores: Store[]; products: Product[] }>({ stores: [], products: [] });
@@ -1084,7 +1122,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
         <button className={section === "plans" ? "active" : ""} onClick={() => setSection("plans")}>Seller Plan</button>
       </div>
 
-      {section === "account" && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} />}
+      {section === "account" && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} />}
 
       {section === "fav" && (
         favData.stores.length === 0 && favData.products.length === 0
