@@ -1,8 +1,29 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, validImage } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
+
+export async function GET(req: Request) {
+  await ensureDb();
+  const url = new URL(req.url);
+  const cat = url.searchParams.get("category") || "";
+  const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+  const district = url.searchParams.get("district") || "";
+  const { rows } = await pool().query(
+    `SELECT p.*, s.name AS store_name, s.district AS store_district, s.area AS store_area,
+     s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
+     s.is_demo AS store_is_demo, s.category AS store_category
+     FROM products p JOIN stores s ON s.id=p.store_id
+     WHERE s.hidden=FALSE
+       AND ($1='' OR p.category=$1 OR s.category=$1)
+       AND ($2='' OR s.district=$2)
+       AND ($3='' OR lower(p.name) LIKE '%'||$3||'%' OR lower(s.name) LIKE '%'||$3||'%'
+            OR lower(s.area) LIKE '%'||$3||'%' OR s.district LIKE '%'||$3||'%')
+     ORDER BY s.featured DESC, p.created_at DESC LIMIT 200`,
+    [CATEGORIES.includes(cat) ? cat : "", district, q]);
+  return NextResponse.json({ products: rows });
+}
 
 export async function POST(req: Request) {
   await ensureDb();
@@ -22,12 +43,12 @@ export async function POST(req: Request) {
   if (name.length < 2) return NextResponse.json({ error: "পণ্যের নাম দিন" }, { status: 400 });
   if (!(price > 0 && price < 10000000)) return NextResponse.json({ error: "সঠিক দাম দিন" }, { status: 400 });
   const old = parseInt(b.old_price);
-  const image = clean(b.image_url, 500);
-  if (image && !/^https:\/\//.test(image)) return NextResponse.json({ error: "ছবির link https দিয়ে শুরু হতে হবে" }, { status: 400 });
+  const image = String(b.image_url ?? "");
+  if (!validImage(image)) return NextResponse.json({ error: "ছবি ঠিকমতো দিন (ছোট ছবি upload করুন বা https link)" }, { status: 400 });
   const stock = ["in", "low", "out"].includes(b.stock) ? b.stock : "in";
   const ins = await pool().query(
     "INSERT INTO products (store_id,name,price,old_price,category,description,image_url,stock) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
-    [sid, name, price, old > price ? old : null, clean(b.category, 40), clean(b.description, 300), image, stock]
+    [sid, name, price, old > price ? old : null, CATEGORIES.includes(b.category) ? b.category : rows[0].category, clean(b.description, 300), image, stock]
   );
   return NextResponse.json({ product: ins.rows[0] }, { status: 201 });
 }

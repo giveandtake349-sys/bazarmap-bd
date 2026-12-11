@@ -1,0 +1,79 @@
+import { NextResponse } from "next/server";
+import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
+
+export async function POST(req: Request) {
+  await ensureDb();
+  const b = await req.json().catch(() => ({}));
+  if (b.website) return NextResponse.json({ error: "spam" }, { status: 400 });
+  if (!(await rateLimit(clientIp(req), "create_order", 20))) {
+    return NextResponse.json({ error: "অনেক বেশি চেষ্টা — পরে আবার চেষ্টা করুন" }, { status: 429 });
+  }
+  const buyer = req.headers.get("x-owner-token") || "";
+  const productId = parseInt(b.product_id);
+  const qty = Math.max(1, Math.min(99, parseInt(b.qty) || 1));
+  const customer = clean(b.customer_name, 60);
+  const phone = clean(b.phone, 20).replace(/[^\d]/g, "");
+  const address = clean(b.address, 200);
+  if (!productId) return NextResponse.json({ error: "পণ্য বেছে নিন" }, { status: 400 });
+  if (customer.length < 2) return NextResponse.json({ error: "আপনার নাম দিন" }, { status: 400 });
+  if (!/^8801[3-9]\d{8}$/.test(phone) && !/^01[3-9]\d{8}$/.test(phone)) {
+    return NextResponse.json({ error: "সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
+  }
+  const method = DELIVERY_METHODS.includes(b.delivery_method) ? b.delivery_method : "courier";
+  const district = clean(b.district, 40);
+  if (method !== "pickup") {
+    if (!DISTRICTS.includes(district)) return NextResponse.json({ error: "আপনার জেলা বেছে নিন" }, { status: 400 });
+    if (address.length < 5) return NextResponse.json({ error: "ডেলিভারির ঠিকানা দিন" }, { status: 400 });
+  }
+  const p = pool();
+  const { rows } = await p.query(
+    `SELECT p.*, s.whatsapp AS store_whatsapp, s.name AS store_name, s.delivery_charge AS sdc, s.district AS sdistrict, s.delivery_same, s.delivery_other, s.free_above, s.advance_required AS sadv
+     FROM products p JOIN stores s ON s.id=p.store_id
+     WHERE p.id=$1 AND s.hidden=FALSE`, [productId]);
+  const prod = rows[0];
+  if (!prod) return NextResponse.json({ error: "পণ্যটি পাওয়া যায়নি" }, { status: 404 });
+  if (prod.stock === "out") return NextResponse.json({ error: "এই পণ্যের স্টক শেষ" }, { status: 400 });
+  if (method === "own" && district !== prod.sdistrict) {
+    return NextResponse.json({ error: "দোকানের নিজস্ব ডেলিভারি শুধু একই জেলায় — কুরিয়ার বেছে নিন" }, { status: 400 });
+  }
+  const charge = deliveryCharge(
+    { district: prod.sdistrict, delivery_same: prod.delivery_same, delivery_other: prod.delivery_other, free_above: prod.free_above },
+    method, district || prod.sdistrict, prod.price * qty);
+  const total = prod.price * qty + charge;
+  const wa = phone.startsWith("880") ? phone : "88" + phone;
+  const ins = await p.query(
+    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+    [prod.store_id, productId, prod.name, prod.price, qty, charge, total,
+     customer, wa, address, clean(b.note, 200), buyer ? hash(buyer) : "",
+     method, method === "pickup" ? prod.sdistrict : district, !!prod.sadv && method !== "pickup"]);
+  const order = ins.rows[0];
+  const methodBn = method === "courier" ? "কুরিয়ার ডেলিভারি" : method === "own" ? "দোকানের নিজস্ব ডেলিভারি" : "দোকান থেকে পিকআপ";
+  const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার #${order.id}\nপণ্য: ${prod.name} × ${qty}\nডেলিভারি: ${methodBn}\nমোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;
+  return NextResponse.json({
+    order: { ...order, store_name: prod.store_name },
+    whatsapp_url: `https://wa.me/${prod.store_whatsapp}?text=${encodeURIComponent(msg)}`,
+  }, { status: 201 });
+}
+
+export async function GET(req: Request) {
+  await ensureDb();
+  const url = new URL(req.url);
+  const token = req.headers.get("x-owner-token") || "";
+  if (!token) return NextResponse.json({ orders: [] });
+  const p = pool();
+  if (url.searchParams.get("seller") === "1") {
+    const { rows } = await p.query(
+      `SELECT o.*, s.name AS store_name FROM orders o JOIN stores s ON s.id=o.store_id
+       WHERE s.owner_hash=$1 ORDER BY o.created_at DESC LIMIT 200`, [hash(token)]);
+    return NextResponse.json({ orders: rows });
+  }
+  const { rows } = await p.query(
+    `SELECT o.*, s.name AS store_name, s.whatsapp AS store_whatsapp
+     FROM orders o JOIN stores s ON s.id=o.store_id
+     WHERE o.buyer_hash=$1 ORDER BY o.created_at DESC LIMIT 100`, [hash(token)]);
+  return NextResponse.json({ orders: rows });
+}

@@ -15,12 +15,26 @@ export async function GET(req: Request) {
   await ensureDb();
   if (!isAdmin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const p = pool();
+  const stats = (await p.query(
+    `SELECT (SELECT COUNT(*)::int FROM stores) stores,
+     (SELECT COUNT(*)::int FROM stores WHERE is_demo=FALSE) real_stores,
+     (SELECT COUNT(*)::int FROM products) products,
+     (SELECT COUNT(*)::int FROM orders) orders,
+     (SELECT COUNT(*)::int FROM orders WHERE status='new') new_orders,
+     (SELECT COUNT(*)::int FROM reports) reports,
+     (SELECT COUNT(*)::int FROM reviews) reviews,
+     (SELECT COALESCE(SUM(views),0)::int FROM stores) views,
+     (SELECT COALESCE(SUM(wa_clicks),0)::int FROM stores) wa_clicks,
+     (SELECT COALESCE(SUM(call_clicks),0)::int FROM stores) call_clicks`)).rows[0];
+  const districtCounts = (await p.query(
+    "SELECT district, COUNT(*)::int AS stores FROM stores GROUP BY district ORDER BY stores DESC")).rows;
   const stores = (await p.query(
-    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,
+    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,
+     (SELECT COUNT(*)::int FROM orders WHERE store_id=s.id) order_count,
      (SELECT COUNT(*)::int FROM reports WHERE store_id=s.id) report_count,
      (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count
      FROM stores s ORDER BY s.created_at DESC LIMIT 500`)).rows;
-  return NextResponse.json({ stores });
+  return NextResponse.json({ stores, stats, district_counts: districtCounts });
 }
 
 export async function POST(req: Request) {

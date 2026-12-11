@@ -2,7 +2,12 @@
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import ShopSheet from "@/components/ShopSheet";
-import { Store, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS, ownerToken, isOpenNow } from "@/lib/ui";
+import ProductSheet from "@/components/ProductSheet";
+import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn } from "@/components/Widgets";
+import {
+  Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
+  DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN,
+} from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
 const PinPicker = dynamic(() => import("@/components/MapView").then((m) => m.PinPicker), { ssr: false });
@@ -12,20 +17,71 @@ type Tab = "map" | "shops" | "add" | "mine" | "more";
 export default function Home() {
   const [tab, setTab] = useState<Tab>("map");
   const [stores, setStores] = useState<Store[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [districtCounts, setDistrictCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Store | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("All");
   const [district, setDistrict] = useState("সব জেলা");
   const [type, setType] = useState("all");
+  const [focus, setFocus] = useState<{ lat: number; lng: number; zoom?: number; key: number } | null>(null);
+  const [favStores, setFavStores] = useState<Set<number>>(new Set());
+  const [favProducts, setFavProducts] = useState<Set<number>>(new Set());
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function load() {
-    const r = await fetch("/api/stores");
-    const d = await r.json();
-    setStores(d.stores || []); setLoading(false);
+    try {
+      const [rs, rd, rp] = await Promise.all([
+        fetch("/api/stores"), fetch("/api/districts"), fetch("/api/products"),
+      ]);
+      const ds = await rs.json(); const dd = await rd.json(); const dp = await rp.json();
+      setStores(ds.stores || []);
+      setProducts(dp.products || []);
+      const counts: Record<string, number> = {};
+      for (const d of dd.districts || []) counts[d.name] = d.stores;
+      setDistrictCounts(counts);
+    } catch { /* keep old data */ }
+    setLoading(false);
   }
-  useEffect(() => { load(); }, []);
+  async function loadFavs() {
+    try {
+      const r = await fetch("/api/favorites", { headers: { "x-owner-token": ownerToken() } });
+      const d = await r.json();
+      setFavStores(new Set(d.store_ids || []));
+      setFavProducts(new Set(d.product_ids || []));
+    } catch { /* ignore */ }
+  }
+  useEffect(() => { load(); loadFavs(); }, []);
+
+  async function toggleFav(kind: "store" | "product", id: number) {
+    const set = kind === "store" ? setFavStores : setFavProducts;
+    set((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+    try {
+      await fetch("/api/favorites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+        body: JSON.stringify({ item_type: kind, item_id: id }),
+      });
+    } catch { loadFavs(); }
+  }
+
+  async function openStoreId(id: number) {
+    const found = stores.find((s) => s.id === id);
+    if (found) { setSelectedProduct(null); setSelected(found); return; }
+    const r = await fetch(`/api/stores/${id}`);
+    const d = await r.json().catch(() => ({}));
+    if (d.store) { setSelectedProduct(null); setSelected(d.store); }
+  }
+
+  function pickDistrict(name: string) {
+    setDistrict(name);
+    const info = districtInfo(name);
+    if (info) setFocus({ lat: info.lat, lng: info.lng, zoom: 11, key: Date.now() });
+    setTab("map");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -37,37 +93,140 @@ export default function Home() {
     );
   }, [stores, query, cat, district, type]);
 
+  const filteredProducts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return products.filter((p) =>
+      (cat === "All" || p.category === cat) &&
+      (district === "সব জেলা" || p.store_district === district) &&
+      (!q || `${p.name} ${p.store_name || ""} ${p.store_area || ""} ${p.store_district || ""}`.toLowerCase().includes(q))
+    );
+  }, [products, query, cat, district]);
+
   const flash = (ok: boolean, text: string) => { setNotice({ ok, text }); setTimeout(() => setNotice(null), 4500); };
+
+  const suggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (q.length < 1) return null;
+    return {
+      districts: DISTRICTS.filter((d) => d.includes(query.trim()) ||
+        (districtInfo(d)?.en.toLowerCase().includes(q))).slice(0, 3),
+      stores: stores.filter((s) => s.name.toLowerCase().includes(q) || s.area.toLowerCase().includes(q)).slice(0, 3),
+      products: products.filter((p) => p.name.toLowerCase().includes(q)).slice(0, 3),
+    };
+  }, [query, stores, products]);
+
+  const searchBox = (onMap: boolean) => (
+    <div style={{ position: "relative" }}>
+      <div className="searchbar" style={onMap ? undefined : { boxShadow: "0 1px 3px rgba(0,0,0,.06)" }}>
+        <span>🔍</span>
+        <input placeholder="দোকান, পণ্য, এলাকা বা জেলা খুঁজুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {query && <button onClick={() => setQuery("")} aria-label="মুছুন"
+          style={{ border: 0, background: "#E5E5EA", borderRadius: "50%", width: 22, height: 22, fontWeight: 800 }}>✕</button>}
+      </div>
+      {suggestions && (suggestions.districts.length + suggestions.stores.length + suggestions.products.length > 0) && (
+        <div className="suggest-box">
+          {suggestions.districts.map((d) => (
+            <button key={d} className="suggest-row" onClick={() => { setQuery(""); pickDistrict(d); }}>
+              <span>📍</span><span style={{ flex: 1, textAlign: "left" }}><b>{d} জেলা</b>
+                <span className="suggest-sub"> · {bn(districtCounts[d] || 0)}টি দোকান</span></span><span>›</span>
+            </button>
+          ))}
+          {suggestions.stores.map((s) => (
+            <button key={s.id} className="suggest-row" onClick={() => { setQuery(""); setSelected(s); }}>
+              <span>🏪</span><span style={{ flex: 1, textAlign: "left" }}><b>{s.name}</b>
+                <span className="suggest-sub"> · {s.area}, {s.district}</span></span><span>›</span>
+            </button>
+          ))}
+          {suggestions.products.map((p) => (
+            <button key={p.id} className="suggest-row" onClick={() => { setQuery(""); setSelectedProduct(p); }}>
+              <span>🛍️</span><span style={{ flex: 1, textAlign: "left" }}><b>{p.name}</b>
+                <span className="suggest-sub"> · {taka(p.price)} · {p.store_district}</span></span><span>›</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const catChips = (
+    <div className="chips">
+      {["All", ...CATEGORIES].map((c) => (
+        <button key={c} className={`chip ${cat === c ? "active" : ""}`} onClick={() => setCat(c)}>
+          {c === "All" ? "সব" : CAT_BN[c]}
+        </button>
+      ))}
+    </div>
+  );
+
+  const nearby = district !== "সব জেলা" && filtered.length === 0
+    ? nearbyDistricts(district, 6).filter((d) => (districtCounts[d.name] || 0) > 0).slice(0, 4)
+    : [];
+
+  const emptyDistrict = district !== "সব জেলা" && !loading && filtered.length === 0 ? (
+    <EmptyState icon="📍" title={`${district} জেলায় এখনো দোকান নেই`}
+      sub="আপনার দোকানই হতে পারে এই জেলার প্রথম দোকান!"
+      action={<>
+        <button className="btn btn-primary" style={{ maxWidth: 250, margin: "0 auto" }} onClick={() => setTab("add")}>
+          Free দোকান যোগ করুন
+        </button>
+        {nearby.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#636366", marginBottom: 7 }}>কাছের জেলার দোকান দেখুন</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
+              {nearby.map((d) => (
+                <button key={d.name} className="chip" onClick={() => pickDistrict(d.name)}>
+                  {d.name} · {bn(districtCounts[d.name] || 0)}টি
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </>} />
+  ) : null;
+
+  const productSection = (title: string) => filteredProducts.length > 0 && (
+    <>
+      <h2 className="section-title" style={{ fontSize: 17 }}>{title}</h2>
+      <div className="prod-grid">
+        {filteredProducts.slice(0, 8).map((p) => (
+          <ProductCard key={p.id} p={p} onTap={setSelectedProduct}
+            fav={favProducts.has(p.id)} onFav={(y) => toggleFav("product", y.id)} />
+        ))}
+      </div>
+    </>
+  );
 
   return (
     <div className="app">
       {tab === "map" && (
         <div>
           <div style={{ position: "relative" }}>
-            <MapView stores={filtered} selected={selected?.id ?? null} onSelect={setSelected} height="50dvh" />
+            <MapView stores={filtered} selected={selected?.id ?? null} onSelect={setSelected} height="50dvh" focus={focus} />
             <div style={{ position: "absolute", top: 10, left: 10, right: 10, zIndex: 600 }}>
-              <div className="searchbar">
-                <span>🔍</span>
-                <input placeholder="দোকান, পণ্য বা এলাকা খুঁজুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
-                {query && <button onClick={() => setQuery("")} style={{ border: 0, background: "#E5E5EA", borderRadius: "50%", width: 22, height: 22, fontWeight: 800 }}>✕</button>}
-              </div>
-              <div className="chips" style={{ marginTop: 6 }}>
-                {["All", ...CATEGORIES].map((c) => (
-                  <button key={c} className={`chip ${cat === c ? "active" : ""}`} onClick={() => setCat(c)}>
-                    {c === "All" ? "সব" : CAT_BN[c]}
-                  </button>
-                ))}
-              </div>
+              {searchBox(true)}
+              <div style={{ marginTop: 6 }}>{catChips}</div>
             </div>
+            {district !== "সব জেলা" && (
+              <button className="map-district-pill" onClick={() => { setDistrict("সব জেলা"); setFocus({ lat: 23.85, lng: 90.35, zoom: 7, key: Date.now() }); }}>
+                📍 {district} জেলা ✕
+              </button>
+            )}
           </div>
           <div className="pad" style={{ paddingTop: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
               <h1 className="large-title" style={{ fontSize: 24 }}>BazarMap BD</h1>
               <span className="pill pill-green">● {bn(filtered.length)}টি দোকান</span>
             </div>
-            <p className="subtitle">Pin-এ click করে দোকান দেখুন, WhatsApp-এ সরাসরি message করুন।</p>
+            <p className="subtitle">৬৪ জেলার দোকান এক map-এ। Pin-এ click করে দোকান দেখুন, অর্ডার করুন, WhatsApp-এ message করুন।</p>
             {notice && <div className={`notice ${notice.ok ? "notice-ok" : "notice-err"}`}>{notice.text}</div>}
-            <StoreList stores={filtered} loading={loading} onSelect={setSelected} />
+            {emptyDistrict || (
+              <StoreList stores={filtered} loading={loading} onSelect={setSelected}
+                favIds={favStores} onFav={(id) => toggleFav("store", id)} />
+            )}
+            {productSection(cat === "All" ? "জনপ্রিয় পণ্য" : `${CAT_BN[cat]} পণ্য`)}
+            <h2 className="section-title" style={{ fontSize: 17 }}>৬৪ জেলা ঘুরে দেখুন</h2>
+            <p className="subtitle" style={{ marginTop: -4 }}>জেলায় click করলেই map সেখানে যাবে আর ওই জেলার দোকান দেখাবে।</p>
+            <DistrictGrid counts={districtCounts} selected={district} onPick={pickDistrict} />
           </div>
         </div>
       )}
@@ -75,21 +234,21 @@ export default function Home() {
       {tab === "shops" && (
         <div className="pad">
           <h1 className="large-title">দোকানসমূহ</h1>
-          <p className="subtitle">সারা বাংলাদেশের দোকান এক জায়গায়</p>
-          <div className="searchbar" style={{ boxShadow: "0 1px 3px rgba(0,0,0,.06)", marginBottom: 10 }}>
-            <span>🔍</span>
-            <input placeholder="দোকান, পণ্য বা এলাকা খুঁজুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </div>
-          <div className="chips">
-            {["All", ...CATEGORIES].map((c) => (
-              <button key={c} className={`chip ${cat === c ? "active" : ""}`} onClick={() => setCat(c)}>{c === "All" ? "সব" : CAT_BN[c]}</button>
-            ))}
-          </div>
+          <p className="subtitle">সারা বাংলাদেশের ৬৪ জেলার দোকান এক জায়গায়</p>
+          {searchBox(false)}
+          <div style={{ height: 8 }} />
+          {catChips}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
             <div className="field" style={{ margin: 0 }}>
               <select value={district} onChange={(e) => setDistrict(e.target.value)}>
                 <option>সব জেলা</option>
-                {DISTRICTS.map((d) => <option key={d}>{d}</option>)}
+                {DIVISIONS.map((div) => (
+                  <optgroup key={div.name} label={`${div.name} বিভাগ`}>
+                    {div.districts.map((d) => (
+                      <option key={d.name} value={d.name}>{d.name} ({bn(districtCounts[d.name] || 0)})</option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
             </div>
             <div className="field" style={{ margin: 0 }}>
@@ -101,15 +260,38 @@ export default function Home() {
               </select>
             </div>
           </div>
-          <StoreList stores={filtered} loading={loading} onSelect={setSelected} />
+          {district !== "সব জেলা" && (
+            <button className="chip" style={{ marginBottom: 10 }} onClick={() => pickDistrict(district)}>
+              🗺️ {district} জেলা map-এ দেখুন
+            </button>
+          )}
+          {emptyDistrict || (
+            <StoreList stores={filtered} loading={loading} onSelect={setSelected}
+              favIds={favStores} onFav={(id) => toggleFav("store", id)} />
+          )}
+          {productSection(cat === "All" ? "সব পণ্য" : `${CAT_BN[cat]} পণ্য`)}
         </div>
       )}
 
-      {tab === "add" && <AddStore onDone={(s) => { load(); flash(true, "🎉 আপনার দোকান BazarMap-এ যোগ হয়েছে! এখন পণ্য যোগ করুন।"); setTab("mine"); }} flash={flash} />}
+      {tab === "add" && <AddStore onDone={() => { load(); flash(true, "🎉 আপনার দোকান BazarMap-এ যোগ হয়েছে! এখন পণ্য যোগ করুন।"); setTab("mine"); }} flash={flash} />}
       {tab === "mine" && <MyStores onSelect={setSelected} flash={flash} reload={load} goAdd={() => setTab("add")} />}
-      {tab === "more" && <More flash={flash} />}
+      {tab === "more" && (
+        <More flash={flash} favStores={favStores} favProducts={favProducts}
+          onToggleFav={toggleFav} onSelectStore={setSelected} onSelectProduct={setSelectedProduct}
+          pickDistrict={pickDistrict} districtCounts={districtCounts} />
+      )}
 
-      {selected && <ShopSheet store={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <ShopSheet store={selected} onClose={() => setSelected(null)}
+          onOpenProduct={setSelectedProduct}
+          onOpenStore={(s) => setSelected(s)}
+          favStoreIds={favStores} favProductIds={favProducts} onToggleFav={toggleFav} />
+      )}
+      {selectedProduct && (
+        <ProductSheet product={selectedProduct} onClose={() => setSelectedProduct(null)}
+          onOpenStoreId={openStoreId} onOpenProduct={setSelectedProduct}
+          favIds={favProducts} onToggleFav={toggleFav} flash={flash} />
+      )}
 
       <nav className="tabbar">
         <div className="tabbar-inner">
@@ -124,14 +306,22 @@ export default function Home() {
   );
 }
 
-function StoreList({ stores, loading, onSelect }: { stores: Store[]; loading: boolean; onSelect: (s: Store) => void }) {
-  if (loading) return <div className="empty">দোকান লোড হচ্ছে…</div>;
-  if (!stores.length) return <div className="empty">কোনো দোকান পাওয়া যায়নি।<br />অন্য শব্দ দিয়ে খুঁজে দেখুন, অথবা নিজের দোকান যোগ করুন!</div>;
+function StoreList({ stores, loading, onSelect, favIds, onFav }: {
+  stores: Store[]; loading: boolean; onSelect: (s: Store) => void;
+  favIds: Set<number>; onFav: (id: number) => void;
+}) {
+  if (loading) return <SkeletonCards n={3} />;
+  if (!stores.length) return (
+    <EmptyState icon="🔍" title="কোনো দোকান পাওয়া যায়নি"
+      sub="অন্য শব্দ দিয়ে খুঁজে দেখুন, অথবা নিজের দোকান যোগ করুন!" />
+  );
   return (
     <div style={{ display: "grid", gap: 10 }}>
       {stores.map((s) => (
         <div key={s.id} className="store-card" onClick={() => onSelect(s)}>
-          <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)` }}>{s.name.trim()[0]}</div>
+          <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)`, overflow: "hidden", padding: 0 }}>
+            {s.logo_url ? <img src={s.logo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : s.name.trim()[0]}
+          </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 800, fontSize: 15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {s.name} {s.verified && <span style={{ color: "#007AFF" }}>✔</span>}
@@ -147,35 +337,56 @@ function StoreList({ stores, loading, onSelect }: { stores: Store[]; loading: bo
               {s.is_demo && <span className="pill pill-gray">ডেমো</span>}
             </div>
           </div>
-          <div style={{ color: "#C7C7CC", fontSize: 18, alignSelf: "center" }}>›</div>
+          <span style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+            <HeartBtn small active={favIds.has(s.id)} onClick={() => onFav(s.id)} />
+            <span style={{ color: "#C7C7CC", fontSize: 18 }}>›</span>
+          </span>
         </div>
       ))}
     </div>
   );
 }
 
-function AddStore({ onDone, flash }: { onDone: (s: Store) => void; flash: (ok: boolean, t: string) => void }) {
-  const [f, setF] = useState({ name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", whatsapp: "", facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ", delivery_charge: "60", lat: 0, lng: 0, website: "" });
+function DistrictSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      {DIVISIONS.map((div) => (
+        <optgroup key={div.name} label={`${div.name} বিভাগ`}>
+          {div.districts.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
+function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, t: string) => void }) {
+  const [f, setF] = useState({
+    name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", whatsapp: "",
+    facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ",
+    delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false, lat: 0, lng: 0, website: "", logo_url: "", cover_url: "",
+  });
   const [busy, setBusy] = useState(false);
-  const set = (k: string, v: any) => setF({ ...f, [k]: v });
+  const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+  const center = districtInfo(f.district);
 
   async function submit() {
     setBusy(true);
+    const payload = { ...f, lat: f.lat || center?.lat || 0, lng: f.lng || center?.lng || 0 };
     const r = await fetch("/api/stores", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
-      body: JSON.stringify(f),
+      body: JSON.stringify(payload),
     });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
-    if (r.ok) onDone(d.store);
+    if (r.ok) onDone();
     else flash(false, d.error || "দোকান যোগ করা যায়নি, আবার চেষ্টা করুন।");
   }
 
   return (
     <div className="pad">
       <h1 className="large-title">দোকান যোগ করুন</h1>
-      <p className="subtitle">Free! আসল দোকান, ফেসবুক দোকান বা ভার্চুয়াল — সবাই map-এ থাকতে পারবেন।</p>
+      <p className="subtitle">Free! ৬৪ জেলার যেকোনো জায়গা থেকে — আসল দোকান, ফেসবুক দোকান বা ভার্চুয়াল।</p>
 
       <div className="field"><label>দোকানের নাম *</label>
         <input placeholder="যেমন: রহিম ফ্যাশন হাউস" value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
@@ -194,10 +405,8 @@ function AddStore({ onDone, flash }: { onDone: (s: Store) => void; flash: (ok: b
           <select value={f.category} onChange={(e) => set("category", e.target.value)}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{CAT_BN[c]}</option>)}
           </select></div>
-        <div className="field"><label>জেলা *</label>
-          <select value={f.district} onChange={(e) => set("district", e.target.value)}>
-            {DISTRICTS.map((d) => <option key={d}>{d}</option>)}
-          </select></div>
+        <div className="field"><label>জেলা * (৬৪ জেলা)</label>
+          <DistrictSelect value={f.district} onChange={(v) => { set("district", v); setF((p) => ({ ...p, district: v, lat: 0, lng: 0 })); }} /></div>
       </div>
 
       <div className="field"><label>এলাকা *</label>
@@ -208,6 +417,10 @@ function AddStore({ onDone, flash }: { onDone: (s: Store) => void; flash: (ok: b
         <input placeholder="https://facebook.com/yourpage" value={f.facebook} onChange={(e) => set("facebook", e.target.value)} /></div>
       <div className="field"><label>দোকান সম্পর্কে</label>
         <textarea rows={3} placeholder="কী বিক্রি করেন, কেন আপনার দোকান সেরা…" value={f.description} onChange={(e) => set("description", e.target.value)} /></div>
+
+      <ImageField label="দোকানের logo (যদি থাকে)" value={f.logo_url} onChange={(v) => set("logo_url", v)} maxDim={320} />
+      <ImageField label="Cover ছবি (যদি থাকে)" value={f.cover_url} onChange={(v) => set("cover_url", v)} maxDim={900} />
+
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <div className="field"><label>খোলার সময়</label>
           <input value={f.hours} onChange={(e) => set("hours", e.target.value)} /></div>
@@ -216,11 +429,13 @@ function AddStore({ onDone, flash }: { onDone: (s: Store) => void; flash: (ok: b
       </div>
       <div className="field"><label>ডেলিভারি এলাকা</label>
         <input placeholder="সারাদেশ / ঢাকার ভিতরে" value={f.delivery_area} onChange={(e) => set("delivery_area", e.target.value)} /></div>
+      <DeliverySettings value={f} onChange={(patch) => setF((p) => ({ ...p, ...patch }))} />
 
       <div className="field"><label>Map-এ click করে দোকানের জায়গায় pin বসান *</label>
-        <PinPicker lat={f.lat} lng={f.lng} onPick={(lat, lng) => setF((p) => ({ ...p, lat, lng }))} />
-        <div style={{ fontSize: 13, color: f.lat ? "#1E9E4A" : "#FF3B30", fontWeight: 700, marginTop: 6 }}>
-          {f.lat ? "✔ Pin বসানো হয়েছে" : "এখনো pin বসানো হয়নি — map-এ আপনার এলাকায় click করুন"}
+        <PinPicker lat={f.lat} lng={f.lng} center={center ? { lat: center.lat, lng: center.lng } : null}
+          onPick={(lat, lng) => setF((p) => ({ ...p, lat, lng }))} />
+        <div style={{ fontSize: 13, color: f.lat ? "#1E9E4A" : "#8E8E93", fontWeight: 700, marginTop: 6 }}>
+          {f.lat ? "✔ Pin বসানো হয়েছে" : `Pin না বসালে ${f.district} জেলার মাঝখানে pin বসবে — ঠিক জায়গায় click করলে ভালো হয়`}
         </div>
       </div>
 
@@ -230,18 +445,122 @@ function AddStore({ onDone, flash }: { onDone: (s: Store) => void; flash: (ok: b
   );
 }
 
-function MyStores({ onSelect, flash, reload, goAdd }: { onSelect: (s: Store) => void; flash: (ok: boolean, t: string) => void; reload: () => void; goAdd: () => void }) {
+function OrderRow({ o, seller, onStatus }: { o: Order; seller?: boolean; onStatus?: (o: Order, s: string) => void }) {
+  const color: Record<string, string> = {
+    new: "pill-blue", confirmed: "pill-gold", courier_booked: "pill-blue", shipped: "pill-gold",
+    delivered: "pill-green", cancelled: "pill-red", returned: "pill-red",
+  };
+  const [copied, setCopied] = useState(false);
+  const courierSummary =
+    `কুরিয়ার বুকিং (BazarMap অর্ডার #${o.id})\nনাম: ${o.customer_name}\nমোবাইল: ${o.phone}\n` +
+    `জেলা: ${o.district || ""}\nঠিকানা: ${o.address}\nপণ্য: ${o.product_name} × ${o.qty}\nCOD amount: ৳${o.total}` +
+    (o.note ? `\nনোট: ${o.note}` : "");
+  async function copySummary() {
+    try { await navigator.clipboard.writeText(courierSummary); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { /* clipboard unavailable */ }
+  }
+  return (
+    <div className="card" style={{ padding: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+        <b style={{ fontSize: 14 }}>অর্ডার #{bn(o.id)} · {o.product_name} × {bn(o.qty)}</b>
+        <span className={`pill ${color[o.status] || "pill-gray"}`}>{ORDER_STATUS_BN[o.status] || o.status}</span>
+      </div>
+      <div style={{ color: "#636366", fontSize: 12.5, marginTop: 5, lineHeight: 1.55 }}>
+        {seller
+          ? <>{o.customer_name} · {o.phone}<br />{o.district ? `${o.district} · ` : ""}{o.address}{o.note ? <><br />নোট: {o.note}</> : null}</>
+          : <>{o.store_name} · {new Date(o.created_at).toLocaleDateString("bn-BD")}</>}
+        <br />{DELIVERY_METHOD_BN[o.delivery_method || "courier"]} · ডেলিভারি চার্জ {o.delivery_charge ? taka(o.delivery_charge) : "ফ্রি"}
+        <br />COD মোট: <b style={{ color: "#007AFF" }}>{taka(o.total)}</b>
+        <span style={{ color: "#8E8E93" }}> (পণ্য {taka(o.unit_price * o.qty)} + ডেলিভারি {taka(o.delivery_charge)})</span>
+        {o.advance_required && <><br /><span style={{ color: "#B8860B", fontWeight: 700 }}>⚠️ ডেলিভারি চার্জ অগ্রিম প্রযোজ্য</span></>}
+      </div>
+      {seller && onStatus && (
+        <div style={{ display: "flex", gap: 6, marginTop: 9, flexWrap: "wrap" }}>
+          {o.status === "new" && <button className="chip" onClick={() => onStatus(o, "confirmed")}>✔ নিশ্চিত করুন</button>}
+          {(o.status === "confirmed" || o.status === "new") && o.delivery_method === "courier" &&
+            <button className="chip" onClick={() => onStatus(o, "courier_booked")}>🚚 কুরিয়ার বুক হয়েছে</button>}
+          {(o.status === "courier_booked" || o.status === "confirmed") &&
+            <button className="chip" onClick={() => onStatus(o, "shipped")}>📦 পাঠানো হয়েছে</button>}
+          {!["delivered", "cancelled", "returned"].includes(o.status) &&
+            <button className="chip" onClick={() => onStatus(o, "delivered")}>✅ ডেলিভারি হয়েছে</button>}
+          {o.delivery_method === "courier" &&
+            <button className="chip" onClick={copySummary}>{copied ? "✔ Copy হয়েছে" : "📋 কুরিয়ার summary copy"}</button>}
+          <a className="chip" href={`https://wa.me/${o.phone}`} target="_blank" rel="noreferrer">💬 ক্রেতাকে message</a>
+          {!["delivered", "cancelled", "returned"].includes(o.status) &&
+            <button className="chip" style={{ color: "#FF3B30" }} onClick={() => onStatus(o, "cancelled")}>বাতিল</button>}
+          {["shipped", "courier_booked"].includes(o.status) &&
+            <button className="chip" style={{ color: "#FF3B30" }} onClick={() => onStatus(o, "returned")}>↩️ ফেরত এসেছে</button>}
+        </div>
+      )}
+      {seller && o.delivery_method === "courier" && (
+        <div style={{ fontSize: 11.5, color: "#8E8E93", marginTop: 7 }}>
+          কুরিয়ার (Pathao/RedX/Steadfast) নিজে বুক করুন — উপরের summary copy করে কুরিয়ার app-এ বসালেই হবে।
+        </div>
+      )}
+      {!seller && onStatus && o.status === "new" && (
+        <button className="chip" style={{ marginTop: 9, color: "#FF3B30" }} onClick={() => onStatus(o, "cancelled")}>
+          অর্ডার বাতিল করুন
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DeliverySettings({ value, onChange }: { value: any; onChange: (patch: any) => void }) {
+  return (
+    <div className="card" style={{ marginBottom: 11, background: "#F9F9FB", boxShadow: "none" }}>
+      <b style={{ fontSize: 14.5 }}>🚚 ডেলিভারি সেটিংস</b>
+      <div style={{ fontSize: 12, color: "#8E8E93", fontWeight: 600, margin: "3px 0 11px" }}>
+        কুরিয়ার / নিজস্ব ডেলিভারি / পিকআপ — ক্রেতা অর্ডারের সময় বেছে নিবেন। পেমেন্ট COD।
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <div className="field"><label>একই জেলায় চার্জ (টাকা)</label>
+          <input inputMode="numeric" value={value.delivery_same ?? 60}
+            onChange={(e) => onChange({ delivery_same: e.target.value })} /></div>
+        <div className="field"><label>অন্য জেলায় চার্জ (টাকা)</label>
+          <input inputMode="numeric" value={value.delivery_other ?? 120}
+            onChange={(e) => onChange({ delivery_other: e.target.value })} /></div>
+      </div>
+      <div className="field"><label>কত টাকার অর্ডারে ডেলিভারি ফ্রি (0 = ফ্রি নাই)</label>
+        <input inputMode="numeric" value={value.free_above ?? 1000}
+          onChange={(e) => onChange({ free_above: e.target.value })} /></div>
+      <label style={{ display: "flex", gap: 9, alignItems: "center", fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}>
+        <input type="checkbox" checked={!!value.advance_required} style={{ width: 19, height: 19 }}
+          onChange={(e) => onChange({ advance_required: e.target.checked })} />
+        ডেলিভারি চার্জ অগ্রিম নিবো (ক্রেতাকে আগেই জানানো হবে)
+      </label>
+    </div>
+  );
+}
+
+function MyStores({ onSelect, flash, reload, goAdd }: {
+  onSelect: (s: Store) => void; flash: (ok: boolean, t: string) => void; reload: () => void; goAdd: () => void;
+}) {
   const [mine, setMine] = useState<Store[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState<number | null>(null);
-  const [prod, setProd] = useState({ name: "", price: "", old_price: "", description: "", image_url: "", stock: "in", website: "" });
+  const [editId, setEditId] = useState<number | null>(null);
+  const [myProducts, setMyProducts] = useState<Record<number, Product[]>>({});
+  const [prod, setProd] = useState({ name: "", price: "", old_price: "", description: "", image_url: "", stock: "in", category: "", website: "" });
+  const [edit, setEdit] = useState<any>({});
 
   async function loadMine() {
-    const r = await fetch("/api/stores?mine=1", { headers: { "x-owner-token": ownerToken() } });
-    const d = await r.json();
-    setMine(d.stores || []); setLoading(false);
+    const h = { "x-owner-token": ownerToken() };
+    const [r, ro] = await Promise.all([
+      fetch("/api/stores?mine=1", { headers: h }),
+      fetch("/api/orders?seller=1", { headers: h }),
+    ]);
+    const d = await r.json(); const dor = await ro.json();
+    setMine(d.stores || []); setOrders(dor.orders || []); setLoading(false);
   }
   useEffect(() => { loadMine(); }, []);
+
+  async function loadProducts(storeId: number) {
+    const r = await fetch(`/api/stores/${storeId}`);
+    const d = await r.json().catch(() => ({}));
+    setMyProducts((p) => ({ ...p, [storeId]: d.products || [] }));
+  }
 
   async function addProduct(storeId: number) {
     const r = await fetch("/api/products", {
@@ -250,85 +569,253 @@ function MyStores({ onSelect, flash, reload, goAdd }: { onSelect: (s: Store) => 
       body: JSON.stringify({ ...prod, store_id: storeId }),
     });
     const d = await r.json().catch(() => ({}));
-    if (r.ok) { flash(true, "✔ পণ্য যোগ হয়েছে!"); setProd({ name: "", price: "", old_price: "", description: "", image_url: "", stock: "in", website: "" }); loadMine(); reload(); }
-    else flash(false, d.error || "পণ্য যোগ করা যায়নি।");
+    if (r.ok) {
+      flash(true, "✔ পণ্য যোগ হয়েছে!");
+      setProd({ name: "", price: "", old_price: "", description: "", image_url: "", stock: "in", category: "", website: "" });
+      loadMine(); loadProducts(storeId); reload();
+    } else flash(false, d.error || "পণ্য যোগ করা যায়নি।");
+  }
+
+  async function productAction(p: Product, action: string) {
+    const h = { "Content-Type": "application/json", "x-owner-token": ownerToken() };
+    if (action === "delete") {
+      if (!confirm(`"${p.name}" মুছে ফেলবেন?`)) return;
+      await fetch(`/api/products/${p.id}`, { method: "DELETE", headers: h });
+    } else {
+      await fetch(`/api/products/${p.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ stock: action }) });
+    }
+    loadProducts(p.store_id); loadMine(); reload();
+  }
+
+  async function saveEdit(s: Store) {
+    const r = await fetch(`/api/stores/${s.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      body: JSON.stringify(edit),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) { flash(true, "✔ দোকানের তথ্য update হয়েছে!"); setEditId(null); loadMine(); reload(); }
+    else flash(false, d.error || "Update করা যায়নি।");
+  }
+
+  async function orderStatus(o: Order, status: string) {
+    const r = await fetch(`/api/orders/${o.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      body: JSON.stringify({ status }),
+    });
+    if (r.ok) { flash(true, `অর্ডার #${bn(o.id)} — ${ORDER_STATUS_BN[status]}`); loadMine(); }
+    else flash(false, "Status বদলানো যায়নি।");
   }
 
   async function deleteStore(s: Store) {
-    if (!confirm(`"${s.name}" দোকানটি মুছে ফেলবেন? সব পণ্যও মুছে যাবে।`)) return;
+    if (!confirm(`"${s.name}" দোকানটি মুছে ফেলবেন? সব পণ্য ও অর্ডারও মুছে যাবে।`)) return;
     const r = await fetch(`/api/stores/${s.id}`, { method: "DELETE", headers: { "x-owner-token": ownerToken() } });
     if (r.ok) { flash(true, "দোকান মুছে ফেলা হয়েছে।"); loadMine(); reload(); }
     else flash(false, "মুছতে সমস্যা হয়েছে।");
   }
 
+  const totals = {
+    views: mine.reduce((a, s) => a + (s.views || 0), 0),
+    wa: mine.reduce((a, s) => a + (s.wa_clicks || 0), 0),
+    calls: mine.reduce((a, s) => a + (s.call_clicks || 0), 0),
+    orders: orders.length,
+    newOrders: orders.filter((o) => o.status === "new").length,
+    sales: orders.filter((o) => o.status === "delivered").reduce((a, o) => a + o.total, 0),
+  };
+
   return (
     <div className="pad">
       <h1 className="large-title">আমার দোকান</h1>
-      <p className="subtitle">এই phone/browser থেকে যোগ করা দোকান এখানে manage করুন।</p>
-      {loading ? <div className="empty">লোড হচ্ছে…</div> :
+      <p className="subtitle">Seller dashboard — অর্ডার, পণ্য আর দোকানের হিসাব এক জায়গায়।</p>
+      {loading ? <SkeletonCards n={2} /> :
         mine.length === 0 ? (
-          <div className="empty">
-            <div style={{ fontSize: 40 }}>🏪</div>
-            এখনো কোনো দোকান যোগ করেননি।<br /><br />
-            <button className="btn btn-primary" style={{ maxWidth: 240 }} onClick={goAdd}>Free দোকান যোগ করুন</button>
-          </div>
+          <EmptyState icon="🏪" title="এখনো কোনো দোকান যোগ করেননি"
+            sub="Free দোকান যোগ করলেই ক্রেতারা map-এ আপনার দোকান দেখতে পাবেন।"
+            action={<button className="btn btn-primary" style={{ maxWidth: 240, margin: "0 auto" }} onClick={goAdd}>Free দোকান যোগ করুন</button>} />
         ) : (
-          <div style={{ display: "grid", gap: 11 }}>
-            {mine.map((s) => (
-              <div key={s.id} className="card">
-                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                  <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)` }}>{s.name.trim()[0]}</div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <b>{s.name}</b>
-                    <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>{s.area}, {s.district} · {bn(s.product_count)}টি পণ্য · ★ {bn(s.rating || "—")}</div>
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 7, marginTop: 12 }}>
-                  <button className="btn btn-soft" style={{ padding: "8px 10px", fontSize: 12.5, minHeight: 36 }} onClick={() => onSelect(s)}>দোকান দেখুন</button>
-                  <button className="btn btn-primary" style={{ padding: "8px 10px", fontSize: 12.5, minHeight: 36 }} onClick={() => setOpenId(openId === s.id ? null : s.id)}>＋ পণ্য যোগ</button>
-                  <button className="btn btn-danger" style={{ padding: "8px 10px", fontSize: 12.5, minHeight: 36, width: 58, flex: "0 0 auto" }} onClick={() => deleteStore(s)}>মুছুন</button>
-                </div>
-                {openId === s.id && (
-                  <div style={{ marginTop: 13 }}>
-                    <div className="field"><label>পণ্যের নাম *</label>
-                      <input placeholder="যেমন: প্রিমিয়াম পাঞ্জাবি" value={prod.name} onChange={(e) => setProd({ ...prod, name: e.target.value })} /></div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                      <div className="field"><label>দাম (টাকা) *</label>
-                        <input inputMode="numeric" placeholder="1450" value={prod.price} onChange={(e) => setProd({ ...prod, price: e.target.value })} /></div>
-                      <div className="field"><label>আগের দাম (যদি থাকে)</label>
-                        <input inputMode="numeric" placeholder="1850" value={prod.old_price} onChange={(e) => setProd({ ...prod, old_price: e.target.value })} /></div>
+          <>
+            <div className="dash-stats">
+              <div className="dash-stat"><b>{bn(totals.views)}</b><span>👀 দোকান দেখা</span></div>
+              <div className="dash-stat"><b>{bn(totals.wa)}</b><span>💬 WhatsApp click</span></div>
+              <div className="dash-stat"><b>{bn(totals.calls)}</b><span>📞 কল click</span></div>
+              <div className="dash-stat"><b>{bn(totals.orders)}</b><span>🛒 মোট অর্ডার</span></div>
+              <div className="dash-stat"><b style={{ color: totals.newOrders ? "#FF9500" : undefined }}>{bn(totals.newOrders)}</b><span>🆕 নতুন অর্ডার</span></div>
+              <div className="dash-stat"><b>{taka(totals.sales)}</b><span>💰 ডেলিভারি বিক্রি</span></div>
+            </div>
+
+            <h2 className="section-title">📥 আসা অর্ডার {totals.newOrders > 0 && <span className="pill pill-gold">{bn(totals.newOrders)}টি নতুন</span>}</h2>
+            {orders.length === 0
+              ? <EmptyState icon="🛒" title="এখনো কোনো অর্ডার আসেনি" sub="ক্রেতা অর্ডার করলেই এখানে দেখা যাবে।" />
+              : <div style={{ display: "grid", gap: 9 }}>{orders.map((o) => <OrderRow key={o.id} o={o} seller onStatus={orderStatus} />)}</div>}
+
+            <h2 className="section-title">আমার দোকানসমূহ</h2>
+            <div style={{ display: "grid", gap: 11 }}>
+              {mine.map((s) => (
+                <div key={s.id} className="card">
+                  <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                    <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)`, overflow: "hidden", padding: 0 }}>
+                      {s.logo_url ? <img src={s.logo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : s.name.trim()[0]}
                     </div>
-                    <div className="field"><label>বিবরণ</label>
-                      <input placeholder="কটন, সব সাইজ available" value={prod.description} onChange={(e) => setProd({ ...prod, description: e.target.value })} /></div>
-                    <div className="field"><label>ছবির link (যদি থাকে)</label>
-                      <input placeholder="https://…" value={prod.image_url} onChange={(e) => setProd({ ...prod, image_url: e.target.value })} /></div>
-                    <div className="field"><label>স্টক</label>
-                      <div className="seg">
-                        <button className={prod.stock === "in" ? "active" : ""} onClick={() => setProd({ ...prod, stock: "in" })}>স্টকে আছে</button>
-                        <button className={prod.stock === "low" ? "active" : ""} onClick={() => setProd({ ...prod, stock: "low" })}>অল্প বাকি</button>
-                        <button className={prod.stock === "out" ? "active" : ""} onClick={() => setProd({ ...prod, stock: "out" })}>স্টক শেষ</button>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <b>{s.name}</b>
+                      <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
+                        {s.area}, {s.district} · {bn(s.product_count)}টি পণ্য · ★ {bn(s.rating || "—")} · 👀 {bn(s.views || 0)} · 🛒 {bn(s.order_count || 0)}
                       </div>
                     </div>
-                    <button className="btn btn-wa" onClick={() => addProduct(s.id)}>পণ্য যোগ করুন</button>
                   </div>
-                )}
-              </div>
-            ))}
-          </div>
+                  <div style={{ display: "flex", gap: 7, marginTop: 12, flexWrap: "wrap" }}>
+                    <button className="btn btn-soft btn-sm" onClick={() => onSelect(s)}>দোকান দেখুন</button>
+                    <button className="btn btn-primary btn-sm" onClick={() => {
+                      const next = openId === s.id ? null : s.id;
+                      setOpenId(next); if (next) loadProducts(s.id);
+                    }}>পণ্য manage</button>
+                    <button className="btn btn-soft btn-sm" onClick={() => {
+                      if (editId === s.id) setEditId(null);
+                      else {
+                        setEditId(s.id);
+                        setEdit({ name: s.name, area: s.area, district: s.district, category: s.category, type: s.type,
+                          whatsapp: s.whatsapp, facebook: s.facebook, description: s.description, hours: s.hours,
+                          delivery_area: s.delivery_area, delivery_charge: s.delivery_charge,
+                          delivery_same: s.delivery_same ?? 60, delivery_other: s.delivery_other ?? 120,
+                          free_above: s.free_above ?? 1000, advance_required: !!s.advance_required,
+                          logo_url: s.logo_url || "", cover_url: s.cover_url || "" });
+                      }
+                    }}>✏️ Edit</button>
+                    <button className="btn btn-danger btn-sm" style={{ width: 58, flex: "0 0 auto" }} onClick={() => deleteStore(s)}>মুছুন</button>
+                  </div>
+
+                  {editId === s.id && (
+                    <div style={{ marginTop: 13 }}>
+                      <div className="field"><label>দোকানের নাম</label>
+                        <input value={edit.name || ""} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                        <div className="field"><label>জেলা</label>
+                          <DistrictSelect value={edit.district || "ঢাকা"} onChange={(v) => setEdit({ ...edit, district: v })} /></div>
+                        <div className="field"><label>ক্যাটাগরি</label>
+                          <select value={edit.category || "Fashion"} onChange={(e) => setEdit({ ...edit, category: e.target.value })}>
+                            {CATEGORIES.map((c) => <option key={c} value={c}>{CAT_BN[c]}</option>)}
+                          </select></div>
+                      </div>
+                      <div className="field"><label>এলাকা</label>
+                        <input value={edit.area || ""} onChange={(e) => setEdit({ ...edit, area: e.target.value })} /></div>
+                      <div className="field"><label>WhatsApp নম্বর</label>
+                        <input inputMode="tel" value={edit.whatsapp || ""} onChange={(e) => setEdit({ ...edit, whatsapp: e.target.value })} /></div>
+                      <div className="field"><label>Facebook Page link</label>
+                        <input value={edit.facebook || ""} onChange={(e) => setEdit({ ...edit, facebook: e.target.value })} /></div>
+                      <div className="field"><label>বিবরণ</label>
+                        <textarea rows={2} value={edit.description || ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></div>
+                      <ImageField label="Logo" value={edit.logo_url || ""} onChange={(v) => setEdit({ ...edit, logo_url: v })} maxDim={320} />
+                      <ImageField label="Cover ছবি" value={edit.cover_url || ""} onChange={(v) => setEdit({ ...edit, cover_url: v })} maxDim={900} />
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                        <div className="field"><label>খোলার সময়</label>
+                          <input value={edit.hours || ""} onChange={(e) => setEdit({ ...edit, hours: e.target.value })} /></div>
+                        <div className="field"><label>ডেলিভারি চার্জ</label>
+                          <input inputMode="numeric" value={edit.delivery_charge ?? ""} onChange={(e) => setEdit({ ...edit, delivery_charge: e.target.value })} /></div>
+                      </div>
+                      <DeliverySettings value={edit} onChange={(patch) => setEdit({ ...edit, ...patch })} />
+                      <button className="btn btn-primary" onClick={() => saveEdit(s)}>Save করুন</button>
+                    </div>
+                  )}
+
+                  {openId === s.id && (
+                    <div style={{ marginTop: 13 }}>
+                      {(myProducts[s.id] || []).length > 0 && (
+                        <div style={{ display: "grid", gap: 8, marginBottom: 13 }}>
+                          {(myProducts[s.id] || []).map((p) => (
+                            <div key={p.id} style={{ display: "flex", gap: 9, alignItems: "center", background: "#F9F9FB", borderRadius: 14, padding: 9 }}>
+                              <div className="prod-thumb">
+                                {p.image_url ? <img src={p.image_url} alt="" /> : "🛍️"}
+                              </div>
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <b style={{ fontSize: 13.5 }}>{p.name}</b>
+                                <div style={{ fontSize: 12, color: "#636366" }}>{taka(p.price)} · {p.stock === "in" ? "স্টকে আছে" : p.stock === "low" ? "অল্প বাকি" : "স্টক শেষ"}</div>
+                              </div>
+                              <select value={p.stock} onChange={(e) => productAction(p, e.target.value)}
+                                style={{ border: 0, background: "#fff", borderRadius: 9, padding: "6px 7px", fontSize: 12, fontWeight: 700, boxShadow: "inset 0 0 0 .5px #D1D1D6" }}>
+                                <option value="in">স্টকে আছে</option>
+                                <option value="low">অল্প বাকি</option>
+                                <option value="out">স্টক শেষ</option>
+                              </select>
+                              <button className="chip" style={{ color: "#FF3B30" }} onClick={() => productAction(p, "delete")}>মুছুন</button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <h3 style={{ fontSize: 15, margin: "0 0 10px" }}>＋ নতুন পণ্য যোগ করুন</h3>
+                      <div className="field"><label>পণ্যের নাম *</label>
+                        <input placeholder="যেমন: প্রিমিয়াম পাঞ্জাবি" value={prod.name} onChange={(e) => setProd({ ...prod, name: e.target.value })} /></div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                        <div className="field"><label>দাম (টাকা) *</label>
+                          <input inputMode="numeric" placeholder="1450" value={prod.price} onChange={(e) => setProd({ ...prod, price: e.target.value })} /></div>
+                        <div className="field"><label>আগের দাম (যদি থাকে)</label>
+                          <input inputMode="numeric" placeholder="1850" value={prod.old_price} onChange={(e) => setProd({ ...prod, old_price: e.target.value })} /></div>
+                      </div>
+                      <div className="field"><label>ক্যাটাগরি</label>
+                        <select value={prod.category || s.category} onChange={(e) => setProd({ ...prod, category: e.target.value })}>
+                          {CATEGORIES.map((c) => <option key={c} value={c}>{CAT_BN[c]}</option>)}
+                        </select></div>
+                      <div className="field"><label>বিবরণ</label>
+                        <input placeholder="কটন, সব সাইজ available" value={prod.description} onChange={(e) => setProd({ ...prod, description: e.target.value })} /></div>
+                      <ImageField label="পণ্যের ছবি" value={prod.image_url} onChange={(v) => setProd({ ...prod, image_url: v })} />
+                      <div className="field"><label>স্টক</label>
+                        <div className="seg">
+                          <button className={prod.stock === "in" ? "active" : ""} onClick={() => setProd({ ...prod, stock: "in" })}>স্টকে আছে</button>
+                          <button className={prod.stock === "low" ? "active" : ""} onClick={() => setProd({ ...prod, stock: "low" })}>অল্প বাকি</button>
+                          <button className={prod.stock === "out" ? "active" : ""} onClick={() => setProd({ ...prod, stock: "out" })}>স্টক শেষ</button>
+                        </div>
+                      </div>
+                      <button className="btn btn-wa" onClick={() => addProduct(s.id)}>পণ্য যোগ করুন</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
         )}
     </div>
   );
 }
 
-function More({ flash }: { flash: (ok: boolean, t: string) => void }) {
+function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts }: {
+  flash: (ok: boolean, t: string) => void;
+  favStores: Set<number>; favProducts: Set<number>;
+  onToggleFav: (type: "store" | "product", id: number) => void;
+  onSelectStore: (s: Store) => void; onSelectProduct: (p: Product) => void;
+  pickDistrict: (d: string) => void; districtCounts: Record<string, number>;
+}) {
+  const [section, setSection] = useState<"fav" | "orders" | "plans">("fav");
+  const [favData, setFavData] = useState<{ stores: Store[]; products: Product[] }>({ stores: [], products: [] });
+  const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [adminKey, setAdminKey] = useState("");
-  const [adminStores, setAdminStores] = useState<any[] | null>(null);
+  const [admin, setAdmin] = useState<any>(null);
+
+  async function loadFav() {
+    const r = await fetch("/api/favorites", { headers: { "x-owner-token": ownerToken() } });
+    const d = await r.json().catch(() => ({}));
+    setFavData({ stores: d.stores || [], products: d.products || [] });
+  }
+  async function loadOrders() {
+    const r = await fetch("/api/orders", { headers: { "x-owner-token": ownerToken() } });
+    const d = await r.json().catch(() => ({}));
+    setMyOrders(d.orders || []);
+  }
+  useEffect(() => { loadFav(); loadOrders(); }, [favStores, favProducts]);
+
+  async function cancelOrder(o: Order) {
+    const r = await fetch(`/api/orders/${o.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      body: JSON.stringify({ status: "cancelled" }),
+    });
+    if (r.ok) { flash(true, "অর্ডার বাতিল হয়েছে।"); loadOrders(); }
+    else flash(false, "বাতিল করা যায়নি।");
+  }
 
   async function loadAdmin() {
     const r = await fetch("/api/admin", { headers: { "x-admin-key": adminKey } });
     if (!r.ok) { flash(false, "Admin key ঠিক নয়।"); return; }
-    const d = await r.json();
-    setAdminStores(d.stores || []);
+    setAdmin(await r.json());
   }
   async function act(id: number, action: string) {
     await fetch("/api/admin", {
@@ -339,7 +826,7 @@ function More({ flash }: { flash: (ok: boolean, t: string) => void }) {
   }
 
   const plans = [
-    { name: "Free", price: 0, features: ["Map-এ দোকানের pin", "Shop page ও পণ্য", "WhatsApp message button", "ক্রেতার রিভিউ"], hot: false },
+    { name: "Free", price: 0, features: ["Map-এ দোকানের pin", "Shop page ও পণ্য", "অর্ডার ও WhatsApp button", "Seller dashboard ও রিভিউ"], hot: false },
     { name: "Featured Pin", price: 299, features: ["এলাকায় সবার উপরে দোকান", "⭐ Featured badge", "বেশি ক্রেতার চোখে পড়ুন", "Free-র সব সুবিধা"], hot: true },
     { name: "Pro Shop", price: 499, features: ["✔ Verified badge", "সবার আগে search result", "Featured Pin-এর সব সুবিধা", "Priority support"], hot: false },
   ];
@@ -347,56 +834,126 @@ function More({ flash }: { flash: (ok: boolean, t: string) => void }) {
   return (
     <div className="pad">
       <h1 className="large-title">আরও</h1>
-      <p className="subtitle">BazarMap BD — বাংলাদেশের প্রতিটি দোকান, এক map-এ।</p>
+      <p className="subtitle">BazarMap BD — বাংলাদেশের ৬৪ জেলার প্রতিটি দোকান, এক map-এ।</p>
 
-      <h2 style={{ margin: "16px 0 10px", fontSize: 19 }}>Seller Plan</h2>
-      {plans.map((p) => (
-        <div key={p.name} className={`price-card ${p.hot ? "featured" : ""}`}>
-          {p.hot && <span className="pill pill-gold" style={{ position: "absolute", top: 14, right: 14 }}>⭐ জনপ্রিয়</span>}
-          <b style={{ fontSize: 16.5 }}>{p.name}</b>
-          <div style={{ fontSize: 25, fontWeight: 800, margin: "4px 0" }}>
-            {p.price === 0 ? "Free" : <>{taka(p.price)}<span style={{ fontSize: 15, color: "#8E8E93" }}>/মাস</span></>}
-          </div>
-          {p.features.map((f) => <div key={f} style={{ padding: "3px 0", color: "#3A3A3C", fontSize: 14 }}><span className="check">✔</span>{f}</div>)}
-          {p.price > 0 && (
-            <a className="btn btn-wa" style={{ display: "block", textAlign: "center", marginTop: 12 }}
-               href={`https://wa.me/8801700000000?text=${encodeURIComponent(`আসসালামু আলাইকুম, BazarMap BD-তে ${p.name} plan নিতে চাই।`)}`}
-               target="_blank" rel="noreferrer">WhatsApp-এ যোগাযোগ করে upgrade করুন</a>
-          )}
-        </div>
-      ))}
-
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3 style={{ marginTop: 0, fontSize: 16 }}>✔ Verified badge মানে কী?</h3>
-        <p style={{ color: "#3A3A3C", margin: 0, fontSize: 14, lineHeight: 1.55 }}>Verified দোকান মানে BazarMap team দোকানটির তথ্য যাচাই করেছে। ক্রেতারা নিশ্চিন্তে কেনাকাটা করতে পারেন। কোনো দোকানে সমস্যা দেখলে shop page থেকে report করুন।</p>
+      <div className="seg" style={{ marginBottom: 14 }}>
+        <button className={section === "fav" ? "active" : ""} onClick={() => setSection("fav")}>♥ পছন্দের</button>
+        <button className={section === "orders" ? "active" : ""} onClick={() => setSection("orders")}>🛒 আমার অর্ডার</button>
+        <button className={section === "plans" ? "active" : ""} onClick={() => setSection("plans")}>Seller Plan</button>
       </div>
 
-      <div className="card" style={{ marginTop: 11 }}>
+      {section === "fav" && (
+        favData.stores.length === 0 && favData.products.length === 0
+          ? <EmptyState icon="♡" title="পছন্দের তালিকা খালি" sub="দোকান বা পণ্যের ♥ button-এ click করলেই এখানে জমা হবে।" />
+          : <>
+              {favData.stores.length > 0 && (
+                <>
+                  <h2 className="section-title">পছন্দের দোকান</h2>
+                  <StoreList stores={favData.stores} loading={false} onSelect={onSelectStore}
+                    favIds={favStores} onFav={(id) => onToggleFav("store", id)} />
+                </>
+              )}
+              {favData.products.length > 0 && (
+                <>
+                  <h2 className="section-title">পছন্দের পণ্য</h2>
+                  <div className="prod-grid">
+                    {favData.products.map((p) => (
+                      <ProductCard key={p.id} p={p} onTap={onSelectProduct}
+                        fav={favProducts.has(p.id)} onFav={(y) => onToggleFav("product", y.id)} />
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+      )}
+
+      {section === "orders" && (
+        myOrders.length === 0
+          ? <EmptyState icon="🛒" title="এখনো কোনো অর্ডার করেননি" sub="পণ্যে click করে 'অর্ডার করুন' দিলেই অর্ডার এখানে দেখা যাবে।" />
+          : <div style={{ display: "grid", gap: 9 }}>
+              {myOrders.map((o) => <OrderRow key={o.id} o={o} onStatus={cancelOrder} />)}
+            </div>
+      )}
+
+      {section === "plans" && (
+        <>
+          {plans.map((p) => (
+            <div key={p.name} className={`price-card ${p.hot ? "featured" : ""}`}>
+              {p.hot && <span className="pill pill-gold" style={{ position: "absolute", top: 14, right: 14 }}>⭐ জনপ্রিয়</span>}
+              <b style={{ fontSize: 16.5 }}>{p.name}</b>
+              <div style={{ fontSize: 25, fontWeight: 800, margin: "4px 0" }}>
+                {p.price === 0 ? "Free" : <>{taka(p.price)}<span style={{ fontSize: 15, color: "#8E8E93" }}>/মাস</span></>}
+              </div>
+              {p.features.map((f) => <div key={f} style={{ padding: "3px 0", color: "#3A3A3C", fontSize: 14 }}><span className="check">✔</span>{f}</div>)}
+              {p.price > 0 && (
+                <a className="btn btn-wa" style={{ display: "flex", marginTop: 12 }}
+                   href={`https://wa.me/8801700000000?text=${encodeURIComponent(`আসসালামু আলাইকুম, BazarMap BD-তে ${p.name} plan নিতে চাই।`)}`}
+                   target="_blank" rel="noreferrer">WhatsApp-এ যোগাযোগ করে upgrade করুন</a>
+              )}
+            </div>
+          ))}
+          <div className="card" style={{ marginTop: 4 }}>
+            <h3 style={{ marginTop: 0, fontSize: 16 }}>✔ Verified badge মানে কী?</h3>
+            <p style={{ color: "#3A3A3C", margin: 0, fontSize: 14, lineHeight: 1.55 }}>
+              Verified দোকান মানে BazarMap team দোকানটির তথ্য যাচাই করেছে। ক্রেতারা নিশ্চিন্তে কেনাকাটা করতে পারেন।
+              কোনো দোকানে সমস্যা দেখলে shop page থেকে report করুন।
+            </p>
+          </div>
+        </>
+      )}
+
+      <h2 className="section-title">৬৪ জেলা</h2>
+      <DistrictGrid counts={districtCounts} selected="" onPick={pickDistrict} />
+
+      <div className="card" style={{ marginTop: 14 }}>
         <h3 style={{ marginTop: 0, fontSize: 16 }}>Admin</h3>
         <div className="field"><input type="password" placeholder="Admin key" value={adminKey} onChange={(e) => setAdminKey(e.target.value)} /></div>
-        <button className="btn btn-soft" onClick={loadAdmin}>দোকানের list দেখুন</button>
-        {adminStores && (
-          <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
-            {adminStores.map((s) => (
-              <div key={s.id} style={{ borderTop: ".5px solid #E5E5EA", paddingTop: 10 }}>
-                <b>{s.name}</b>
-                <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
-                  {s.area}, {s.district} · {bn(s.product_count)} পণ্য · {bn(s.report_count)} report {s.hidden ? "· লুকানো" : ""} {s.verified ? "· ✔" : ""} {s.featured ? "· ⭐" : ""}
+        <button className="btn btn-soft" onClick={loadAdmin}>Dashboard দেখুন</button>
+        {admin && (
+          <div style={{ marginTop: 14 }}>
+            <div className="dash-stats">
+              <div className="dash-stat"><b>{bn(admin.stats.stores)}</b><span>🏪 মোট দোকান</span></div>
+              <div className="dash-stat"><b>{bn(admin.stats.real_stores)}</b><span>✅ আসল দোকান</span></div>
+              <div className="dash-stat"><b>{bn(admin.stats.products)}</b><span>🛍️ পণ্য</span></div>
+              <div className="dash-stat"><b>{bn(admin.stats.orders)}</b><span>🛒 অর্ডার ({bn(admin.stats.new_orders)} নতুন)</span></div>
+              <div className="dash-stat"><b>{bn(admin.stats.views)}</b><span>👀 মোট view</span></div>
+              <div className="dash-stat"><b>{bn(admin.stats.wa_clicks)}</b><span>💬 WhatsApp click</span></div>
+              <div className="dash-stat"><b>{bn(admin.stats.reports)}</b><span>🚩 Report</span></div>
+              <div className="dash-stat"><b>{bn(admin.stats.reviews)}</b><span>⭐ রিভিউ</span></div>
+            </div>
+            {admin.district_counts?.length > 0 && (
+              <>
+                <h3 style={{ fontSize: 14.5, margin: "14px 0 8px" }}>জেলা অনুযায়ী দোকান</h3>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {admin.district_counts.map((d: any) => (
+                    <span key={d.district} className="pill pill-blue">{d.district} · {bn(d.stores)}টি</span>
+                  ))}
                 </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-                  <button className="chip" onClick={() => act(s.id, s.hidden ? "approve" : "hide")}>{s.hidden ? "দেখান" : "লুকান"}</button>
-                  <button className="chip" onClick={() => act(s.id, "verify")}>Verified</button>
-                  <button className="chip" onClick={() => act(s.id, "feature")}>Featured</button>
-                  <button className="chip" style={{ color: "#FF3B30" }} onClick={() => confirm("মুছে ফেলবেন?") && act(s.id, "delete")}>মুছুন</button>
+              </>
+            )}
+            <div style={{ display: "grid", gap: 10, marginTop: 14 }}>
+              {admin.stores.map((s: any) => (
+                <div key={s.id} style={{ borderTop: ".5px solid #E5E5EA", paddingTop: 10 }}>
+                  <b>{s.name}</b>
+                  <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
+                    {s.area}, {s.district} · {bn(s.product_count)} পণ্য · {bn(s.order_count)} অর্ডার · 👀 {bn(s.views)} · 💬 {bn(s.wa_clicks)} · {bn(s.report_count)} report
+                    {s.hidden ? " · লুকানো" : ""}{s.verified ? " · ✔" : ""}{s.featured ? " · ⭐" : ""}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                    <button className="chip" onClick={() => act(s.id, s.hidden ? "approve" : "hide")}>{s.hidden ? "দেখান" : "লুকান"}</button>
+                    <button className="chip" onClick={() => act(s.id, "verify")}>Verified</button>
+                    <button className="chip" onClick={() => act(s.id, "feature")}>Featured</button>
+                    <button className="chip" style={{ color: "#FF3B30" }} onClick={() => confirm("মুছে ফেলবেন?") && act(s.id, "delete")}>মুছুন</button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
       </div>
 
       <p style={{ textAlign: "center", color: "#AEAEB2", fontSize: 13, marginTop: 18 }}>
-        BazarMap BD · Map © OpenStreetMap contributors
+        BazarMap BD · ৬৪ জেলা · Map © OpenStreetMap contributors
       </p>
     </div>
   );

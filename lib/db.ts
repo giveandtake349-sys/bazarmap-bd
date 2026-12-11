@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import crypto from "crypto";
 import { DEMO_STORES } from "./seed";
+import { DISTRICT_NAMES } from "./districts";
 
 declare global { var __bmPool: Pool | undefined; var __bmReady: Promise<void> | undefined; }
 
@@ -65,6 +66,50 @@ export async function ensureDb(): Promise<void> {
           id SERIAL PRIMARY KEY, ip_hash TEXT NOT NULL, action TEXT NOT NULL,
           created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- additive upgrade: images + counters on stores
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS cover_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS views INT NOT NULL DEFAULT 0;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS wa_clicks INT NOT NULL DEFAULT 0;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS call_clicks INT NOT NULL DEFAULT 0;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+        ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS delivery_same INT NOT NULL DEFAULT 60;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS delivery_other INT NOT NULL DEFAULT 120;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS free_above INT NOT NULL DEFAULT 1000;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS advance_required BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT NOT NULL DEFAULT 'courier';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS district TEXT NOT NULL DEFAULT '';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS advance_required BOOLEAN NOT NULL DEFAULT FALSE;
+        CREATE TABLE IF NOT EXISTS orders (
+          id SERIAL PRIMARY KEY,
+          store_id INT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+          product_id INT REFERENCES products(id) ON DELETE SET NULL,
+          product_name TEXT NOT NULL, unit_price INT NOT NULL,
+          qty INT NOT NULL DEFAULT 1, delivery_charge INT NOT NULL DEFAULT 0,
+          total INT NOT NULL,
+          customer_name TEXT NOT NULL, phone TEXT NOT NULL,
+          address TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'new',
+          buyer_hash TEXT NOT NULL DEFAULT '',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS favorites (
+          id SERIAL PRIMARY KEY,
+          device_hash TEXT NOT NULL, item_type TEXT NOT NULL, item_id INT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE(device_hash, item_type, item_id)
+        );
+        CREATE TABLE IF NOT EXISTS store_views (
+          store_id INT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+          viewer_hash TEXT NOT NULL, day DATE NOT NULL DEFAULT CURRENT_DATE,
+          PRIMARY KEY (store_id, viewer_hash, day)
+        );
+        CREATE INDEX IF NOT EXISTS idx_orders_store ON orders(store_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_orders_buyer ON orders(buyer_hash, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_favorites_device ON favorites(device_hash);
+        CREATE INDEX IF NOT EXISTS idx_stores_district ON stores(district);
         CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
         CREATE INDEX IF NOT EXISTS idx_reviews_store ON reviews(store_id);
         CREATE INDEX IF NOT EXISTS idx_rate ON rate_events(ip_hash, action, created_at);
@@ -114,4 +159,17 @@ export function clientIp(req: Request): string {
 
 export const CATEGORIES = ["Fashion", "Electronics", "Food", "Home", "Beauty", "Grocery", "Services"];
 export const TYPES = ["real", "facebook", "virtual"];
-export const DISTRICTS = ["ঢাকা", "চট্টগ্রাম", "খুলনা", "রাজশাহী", "সিলেট", "বরিশাল", "রংপুর", "কুমিল্লা", "নারায়ণগঞ্জ", "গাজীপুর", "ময়মনসিংহ", "কক্সবাজার", "অন্যান্য"];
+export const DISTRICTS = DISTRICT_NAMES;
+export const ORDER_STATUSES = ["new", "confirmed", "courier_booked", "shipped", "delivered", "cancelled", "returned"];
+export const DELIVERY_METHODS = ["courier", "own", "pickup"];
+export function deliveryCharge(store: any, method: string, district: string, subtotal: number): number {
+  if (method === "pickup") return 0;
+  if (store.free_above > 0 && subtotal >= store.free_above) return 0;
+  return district === store.district ? (store.delivery_same ?? 60) : (store.delivery_other ?? 120);
+}
+// Accept an https image URL or a small compressed data-URL (client compresses).
+export function validImage(v: string): boolean {
+  if (!v) return true;
+  if (/^https:\/\//.test(v)) return v.length <= 600;
+  return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 420000;
+}

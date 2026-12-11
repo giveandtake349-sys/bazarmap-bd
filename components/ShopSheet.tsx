@@ -1,8 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Store, Product, Review, bn, taka, TYPE_BN, CAT_BN, waLink, isOpenNow, stars } from "@/lib/ui";
+import { Store, Product, Review, bn, taka, TYPE_BN, CAT_BN, waLink, isOpenNow, stars, track } from "@/lib/ui";
+import { ProductCard, HeartBtn, SkeletonCards } from "@/components/Widgets";
 
-export default function ShopSheet({ store, onClose }: { store: Store; onClose: () => void }) {
+export default function ShopSheet({ store, onClose, onOpenProduct, onOpenStore, favStoreIds, favProductIds, onToggleFav }: {
+  store: Store; onClose: () => void;
+  onOpenProduct: (p: Product) => void;
+  onOpenStore: (s: Store) => void;
+  favStoreIds: Set<number>; favProductIds: Set<number>;
+  onToggleFav: (type: "store" | "product", id: number) => void;
+}) {
   const [full, setFull] = useState(false);
   const [tab, setTab] = useState<"products" | "about" | "reviews">("products");
   const [products, setProducts] = useState<Product[]>([]);
@@ -10,12 +17,20 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState("");
   const [rev, setRev] = useState({ author: "", rating: 5, text: "" });
+  const [related, setRelated] = useState<Store[]>([]);
+  const [liveStore, setLiveStore] = useState<Store>(store);
 
   useEffect(() => {
+    setLoading(true); setFull(false); setTab("products"); setLiveStore(store);
+    track(store.id, "view");
     fetch(`/api/stores/${store.id}`).then((r) => r.json()).then((d) => {
-      setProducts(d.products || []); setReviews(d.reviews || []); setLoading(false);
+      if (d.store) setLiveStore({ ...store, ...d.store });
+      setProducts(d.products || []); setReviews(d.reviews || []);
+      setRelated(d.related || []); setLoading(false);
     }).catch(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.id]);
+  const st = liveStore;
 
   const open = isOpenNow();
   const gradient = `linear-gradient(135deg, ${store.color}, ${store.color}99)`;
@@ -41,41 +56,47 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
     <div className="sheet-wrap" onClick={onClose}>
       <div className="sheet" onClick={(e) => e.stopPropagation()} style={full ? { maxHeight: "96dvh" } : undefined}>
         <div className="handle" />
-        <div className="cover" style={{ background: gradient, height: full ? 132 : 96 }}>
-          <button onClick={onClose} aria-label="বন্ধ করুন" style={{ position: "absolute", top: 12, right: 12, width: 30, height: 30, borderRadius: "50%", border: 0, background: "rgba(255,255,255,.92)", fontSize: 16, fontWeight: 800 }}>✕</button>
-          {store.featured && <span className="pill pill-gold" style={{ position: "absolute", top: 12, left: 12 }}>⭐ Featured</span>}
+        <div className="cover" style={{ background: st.cover_url ? undefined : gradient, height: full ? 132 : 96 }}>
+          {st.cover_url && <img src={st.cover_url} alt="" className="cover-img" />}
+          <span style={{ position: "absolute", top: 12, right: 12, display: "flex", gap: 7 }}>
+            <HeartBtn active={favStoreIds.has(st.id)} onClick={() => onToggleFav("store", st.id)} />
+            <button onClick={onClose} aria-label="বন্ধ করুন" className="close-btn">✕</button>
+          </span>
+          {st.featured && <span className="pill pill-gold" style={{ position: "absolute", top: 12, left: 12 }}>⭐ Featured</span>}
         </div>
         <div style={{ padding: "0 14px 8px" }}>
           <div className="shop-head">
-            <div className="shop-logo" style={{ background: gradient }}>{store.name.trim()[0]}</div>
+            <div className="shop-logo" style={{ background: gradient, overflow: "hidden", padding: 0 }}>
+              {st.logo_url ? <img src={st.logo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : st.name.trim()[0]}
+            </div>
             <div style={{ minWidth: 0 }}>
               <div className="shop-name">
-                {store.name} {store.verified && <span style={{ color: "#007AFF" }} title="Verified">✔</span>}
+                {st.name} {st.verified && <span style={{ color: "#007AFF" }} title="Verified">✔</span>}
               </div>
               <div className="shop-sub">
-                {store.area}, {store.district} · {CAT_BN[store.category] || store.category}
+                {st.area}, {st.district} · {CAT_BN[st.category] || st.category}
               </div>
             </div>
           </div>
 
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "12px 0" }}>
             <span className={`pill ${open ? "pill-green" : "pill-red"}`}>{open ? "● এখন খোলা" : "● এখন বন্ধ"}</span>
-            <span className="pill pill-blue">{TYPE_BN[store.type]}</span>
-            {store.is_demo && <span className="pill pill-gold">ডেমো দোকান</span>}
-            {store.verified && <span className="pill pill-blue">✔ Verified</span>}
+            <span className="pill pill-blue">{TYPE_BN[st.type]}</span>
+            {st.is_demo && <span className="pill pill-gold">ডেমো দোকান</span>}
+            {st.verified && <span className="pill pill-blue">✔ Verified</span>}
           </div>
 
           <div className="stat-tiles">
-            <div className="stat"><b>★ {bn(store.rating || "—")}</b><span>{bn(reviews.length)}টি রিভিউ</span></div>
+            <div className="stat"><b>★ {bn(st.rating || "—")}</b><span>{bn(reviews.length)}টি রিভিউ</span></div>
             <div className="stat"><b>{bn(products.length)}টি</b><span>পণ্য</span></div>
-            <div className="stat"><b style={{ fontSize: 12.5 }}>{store.hours}</b><span>খোলার সময়</span></div>
+            <div className="stat"><b style={{ fontSize: 12.5 }}>{st.hours}</b><span>খোলার সময়</span></div>
           </div>
 
           <div className="quick">
-            <a href={waLink(store)} target="_blank" rel="noreferrer"><span className="qic" style={{ background: "#25D366" }}>💬</span>WhatsApp</a>
-            <a href={`tel:+${store.whatsapp}`}><span className="qic" style={{ background: "#007AFF" }}>📞</span>কল</a>
-            {store.facebook && <a href={store.facebook} target="_blank" rel="noreferrer"><span className="qic" style={{ background: "#1877F2" }}>f</span>Facebook</a>}
-            <a href={`https://www.google.com/maps/dir/?api=1&destination=${store.lat},${store.lng}`} target="_blank" rel="noreferrer"><span className="qic" style={{ background: "#FF9500" }}>🧭</span>Direction</a>
+            <a href={waLink(st)} target="_blank" rel="noreferrer" onClick={() => track(st.id, "whatsapp")}><span className="qic" style={{ background: "#25D366" }}>💬</span>WhatsApp</a>
+            <a href={`tel:+${st.whatsapp}`} onClick={() => track(st.id, "call")}><span className="qic" style={{ background: "#007AFF" }}>📞</span>কল</a>
+            {st.facebook && <a href={st.facebook} target="_blank" rel="noreferrer"><span className="qic" style={{ background: "#1877F2" }}>f</span>Facebook</a>}
+            <a href={`https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}`} target="_blank" rel="noreferrer"><span className="qic" style={{ background: "#FF9500" }}>🧭</span>Direction</a>
           </div>
 
           {msg && <div className="notice notice-ok">{msg}</div>}
@@ -86,7 +107,7 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
                 <>
                   <h3 style={{ margin: "12px 0 9px", fontSize: 16 }}>জনপ্রিয় পণ্য</h3>
                   <div className="prod-grid">
-                    {products.slice(0, 2).map((p) => <ProductCard key={p.id} p={p} store={store} />)}
+                    {products.slice(0, 2).map((p) => <ProductCard key={p.id} p={p} onTap={onOpenProduct} fav={favProductIds.has(p.id)} onFav={(y) => onToggleFav("product", y.id)} />)}
                   </div>
                 </>
               )}
@@ -101,19 +122,26 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
               </div>
 
               {tab === "products" && (
-                loading ? <div className="empty">লোড হচ্ছে…</div> :
+                loading ? <SkeletonCards n={2} /> :
                 products.length === 0 ? <div className="empty">এখনো কোনো পণ্য যোগ করা হয়নি।<br />WhatsApp-এ message করে জিজ্ঞেস করুন।</div> :
-                <div className="prod-grid">{products.map((p) => <ProductCard key={p.id} p={p} store={store} />)}</div>
+                <div className="prod-grid">{products.map((p) => <ProductCard key={p.id} p={p} onTap={onOpenProduct} fav={favProductIds.has(p.id)} onFav={(y) => onToggleFav("product", y.id)} />)}</div>
               )}
 
               {tab === "about" && (
                 <div className="group">
-                  <div className="group-row"><span>বিবরণ</span><b style={{ textAlign: "right", maxWidth: "65%" }}>{store.description || "—"}</b></div>
-                  <div className="group-row"><span>ঠিকানা / এলাকা</span><b>{store.area}, {store.district}</b></div>
-                  <div className="group-row"><span>দোকানের ধরন</span><b>{TYPE_BN[store.type]}{store.type === "virtual" ? " (আনুমানিক এলাকা)" : ""}</b></div>
-                  <div className="group-row"><span>ডেলিভারি এলাকা</span><b>{store.delivery_area || "—"}</b></div>
-                  <div className="group-row"><span>ডেলিভারি চার্জ</span><b>{store.delivery_charge ? taka(store.delivery_charge) : "ফ্রি"}</b></div>
-                  <div className="group-row"><span>খোলার সময়</span><b>{store.hours}</b></div>
+                  <div className="group-row"><span>বিবরণ</span><b style={{ textAlign: "right", maxWidth: "65%" }}>{st.description || "—"}</b></div>
+                  <div className="group-row"><span>ঠিকানা / এলাকা</span><b>{st.area}, {st.district}</b></div>
+                  <div className="group-row"><span>দোকানের ধরন</span><b>{TYPE_BN[st.type]}{st.type === "virtual" ? " (আনুমানিক এলাকা)" : ""}</b></div>
+                  <div className="group-row"><span>ডেলিভারি এলাকা</span><b>{st.delivery_area || "সারাদেশ"}</b></div>
+                  <div className="group-row"><span>🚚 কুরিয়ার (একই জেলা)</span><b>{taka(st.delivery_same ?? 60)} · ১–২ দিন</b></div>
+                  <div className="group-row"><span>🚚 কুরিয়ার (অন্য জেলা)</span><b>{taka(st.delivery_other ?? 120)} · ২–৪ দিন</b></div>
+                  <div className="group-row"><span>🛵 নিজস্ব ডেলিভারি</span><b>একই জেলায়</b></div>
+                  <div className="group-row"><span>🏪 পিকআপ</span><b>দোকান থেকে ফ্রি</b></div>
+                  {(st.free_above ?? 1000) > 0 && (
+                    <div className="group-row"><span>🎁 ফ্রি ডেলিভারি</span><b>{taka(st.free_above ?? 1000)}+ অর্ডারে</b></div>
+                  )}
+                  <div className="group-row"><span>💵 পেমেন্ট</span><b>COD — পণ্য হাতে পেয়ে টাকা{st.advance_required ? " (ডেলিভারি চার্জ অগ্রিম লাগতে পারে)" : ""}</b></div>
+                  <div className="group-row"><span>খোলার সময়</span><b>{st.hours}</b></div>
                   <div className="group-row"><span>সমস্যা দেখলে</span><button onClick={report} style={{ border: 0, background: "none", color: "#FF3B30", fontWeight: 700 }}>Report করুন</button></div>
                 </div>
               )}
@@ -143,45 +171,48 @@ export default function ShopSheet({ store, onClose }: { store: Store; onClose: (
                   </div>
                 </div>
               )}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 14 }}>
+                <span className="pill pill-gray">👀 {bn(st.views || 0)} বার দেখা</span>
+                <span className="pill pill-gray">🛒 {bn(st.order_count || 0)}টি অর্ডার</span>
+                <span className="pill pill-gray">💬 {bn(st.wa_clicks || 0)} WhatsApp click</span>
+              </div>
+              {related.length > 0 && (
+                <>
+                  <h3 className="section-title">কাছাকাছি / একই ধরনের দোকান</h3>
+                  <div style={{ display: "grid", gap: 9 }}>
+                    {related.map((r) => (
+                      <div key={r.id} className="store-card" onClick={() => onOpenStore(r)}>
+                        <div className="avatar" style={{ background: `linear-gradient(135deg, ${r.color}, ${r.color}88)`, overflow: "hidden", padding: 0 }}>
+                          {r.logo_url ? <img src={r.logo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : r.name.trim()[0]}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 800, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {r.name} {r.verified && <span style={{ color: "#007AFF" }}>✔</span>}
+                          </div>
+                          <div style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>
+                            {r.area}, {r.district} · {CAT_BN[r.category] || r.category} · {bn(r.product_count)}টি পণ্য
+                          </div>
+                          <div style={{ display: "flex", gap: 5, marginTop: 5 }}>
+                            <span className="pill pill-gold">★ {bn(r.rating || "—")}</span>
+                            {r.featured && <span className="pill pill-gold">⭐ Featured</span>}
+                            {r.is_demo && <span className="pill pill-gray">ডেমো</span>}
+                          </div>
+                        </div>
+                        <div style={{ color: "#C7C7CC", fontSize: 18 }}>›</div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
               <div style={{ height: 16 }} />
             </>
           )}
         </div>
 
         <div className="actionbar">
-          <a href={`tel:+${store.whatsapp}`} className="btn btn-soft" style={{ width: 48, flex: "0 0 auto" }}>📞</a>
-          <a href={waLink(store)} target="_blank" rel="noreferrer" className="btn btn-wa" style={{ flex: 1 }}>💬 WhatsApp-এ Message করুন</a>
+          <a href={`tel:+${st.whatsapp}`} onClick={() => track(st.id, "call")} className="btn btn-soft" style={{ width: 48, flex: "0 0 auto" }}>📞</a>
+          <a href={waLink(st)} target="_blank" rel="noreferrer" onClick={() => track(st.id, "whatsapp")} className="btn btn-wa" style={{ flex: 1 }}>💬 WhatsApp-এ Message করুন</a>
         </div>
-      </div>
-    </div>
-  );
-}
-
-const CAT_EMOJI: Record<string, string> = {
-  Fashion: "👕", Electronics: "🎧", Food: "🐟", Home: "🏠", Beauty: "💄", Grocery: "🛒", Services: "🔧",
-};
-
-function ProductCard({ p, store }: { p: Product; store: Store }) {
-  return (
-    <div className="prod">
-      <div className="prod-img">
-        {p.image_url ? <img src={p.image_url} alt={p.name} /> : (CAT_EMOJI[store.category] || "🛍️")}
-      </div>
-      <div style={{ padding: "10px 11px 11px" }}>
-        <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.3 }}>{p.name}</div>
-        {p.description && <div style={{ color: "#8E8E93", fontSize: 12, marginTop: 2 }}>{p.description}</div>}
-        <div style={{ marginTop: 5 }}>
-          <span className="price">{taka(p.price)}</span>
-          {p.old_price && <span className="old-price">{taka(p.old_price)}</span>}
-        </div>
-        <div style={{ margin: "6px 0 8px" }}>
-          {p.stock === "in" && <span className="pill pill-green">স্টকে আছে</span>}
-          {p.stock === "low" && <span className="pill pill-gold">অল্প বাকি</span>}
-          {p.stock === "out" && <span className="pill pill-red">স্টক শেষ</span>}
-        </div>
-        <a href={waLink(store, p.name)} target="_blank" rel="noreferrer" className="btn btn-primary" style={{ minHeight: 34, padding: "7px 10px", fontSize: 12.5, borderRadius: 10 }}>
-          অর্ডার / Message
-        </a>
       </div>
     </div>
   );
