@@ -20,7 +20,7 @@ export async function GET(req: Request) {
        AND ($1='' OR p.category=$1 OR s.category=$1)
        AND ($2='' OR s.district=$2) AND ($4=0 OR s.district_id=$4)
        AND ($3='' OR lower(p.name) LIKE '%'||$3||'%' OR lower(s.name) LIKE '%'||$3||'%'
-            OR lower(s.area) LIKE '%'||$3||'%' OR s.district LIKE '%'||$3||'%')
+            OR lower(s.area) LIKE '%'||$3||'%' OR s.district LIKE '%'||$3||'%' OR lower(p.brand) LIKE '%'||$3||'%' OR lower(p.subcategory) LIKE '%'||$3||'%' OR lower(p.tags) LIKE '%'||$3||'%')
      ORDER BY s.featured DESC, p.created_at DESC LIMIT 200`,
     [CATEGORIES.includes(cat) ? cat : "", district, q, districtId]);
   return NextResponse.json({ products: rows });
@@ -47,9 +47,20 @@ export async function POST(req: Request) {
   const image = String(b.image_url ?? "");
   if (!validImage(image)) return NextResponse.json({ error: "ছবি ঠিকমতো দিন (ছোট ছবি upload করুন বা https link)" }, { status: 400 });
   const stock = ["in", "low", "out"].includes(b.stock) ? b.stock : "in";
+  const images = Array.isArray(b.images) ? b.images.slice(0, 5).map(String) : (image ? [image] : []);
+  for (const im of images) {
+    if (!validImage(im)) return NextResponse.json({ error: "ছবি ঠিকমতো দিন" }, { status: 400 });
+  }
+  const stockQty = Number.isFinite(parseInt(b.stock_qty)) ? Math.max(0, Math.min(100000, parseInt(b.stock_qty))) : -1;
   const ins = await pool().query(
-    "INSERT INTO products (store_id,name,price,old_price,category,description,image_url,stock) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
-    [sid, name, price, old > price ? old : null, CATEGORIES.includes(b.category) ? b.category : rows[0].category, clean(b.description, 300), image, stock]
+    `INSERT INTO products (store_id,name,price,old_price,category,description,image_url,stock,images,brand,subcategory,sizes,colors,stock_qty,weight,return_days,warranty,tags,sku)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
+    [sid, name, price, old > price ? old : null, CATEGORIES.includes(b.category) ? b.category : rows[0].category,
+     clean(b.description, 2000), images[0] || image, stockQty === 0 ? "out" : stock,
+     JSON.stringify(images), clean(b.brand, 60), clean(b.subcategory, 60),
+     clean(b.sizes, 200), clean(b.colors, 200), stockQty, clean(b.weight, 40),
+     Math.max(0, Math.min(90, parseInt(b.return_days) || 7)), clean(b.warranty, 120),
+     clean(b.tags, 300), clean(b.sku, 60)]
   );
   return NextResponse.json({ product: ins.rows[0] }, { status: 201 });
 }

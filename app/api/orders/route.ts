@@ -36,7 +36,20 @@ export async function POST(req: Request) {
      WHERE p.id=$1 AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [productId]);
   const prod = rows[0];
   if (!prod) return NextResponse.json({ error: "পণ্যটি পাওয়া যায়নি" }, { status: 404 });
-  if (prod.stock === "out") return NextResponse.json({ error: "এই পণ্যের স্টক শেষ" }, { status: 400 });
+  if (prod.stock === "out" || prod.stock_qty === 0) return NextResponse.json({ error: "এই পণ্যের স্টক শেষ" }, { status: 400 });
+  if (prod.stock_qty > 0 && qty > prod.stock_qty) {
+    return NextResponse.json({ error: `স্টকে মাত্র ${prod.stock_qty}টি আছে` }, { status: 400 });
+  }
+  const variantSize = clean(b.variant_size, 60);
+  const variantColor = clean(b.variant_color, 60);
+  const sizeOpts = String(prod.sizes || "").split(",").map((x: string) => x.trim()).filter(Boolean);
+  const colorOpts = String(prod.colors || "").split(",").map((x: string) => x.trim()).filter(Boolean);
+  if (sizeOpts.length && !sizeOpts.includes(variantSize)) {
+    return NextResponse.json({ error: "Size বেছে নিন" }, { status: 400 });
+  }
+  if (colorOpts.length && !colorOpts.includes(variantColor)) {
+    return NextResponse.json({ error: "Color বেছে নিন" }, { status: 400 });
+  }
   if (method === "own" && district !== prod.sdistrict) {
     return NextResponse.json({ error: "দোকানের নিজস্ব ডেলিভারি শুধু একই জেলায় — কুরিয়ার বেছে নিন" }, { status: 400 });
   }
@@ -48,15 +61,21 @@ export async function POST(req: Request) {
   const account = await customerFromToken(req);
   const orderCode = "BM-" + Math.random().toString(36).slice(2, 8).toUpperCase();
   const ins = await p.query(
-    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required,customer_id,order_code,district_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required,customer_id,order_code,district_id,variant_size,variant_color)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
     [prod.store_id, productId, prod.name, prod.price, qty, charge, total,
      customer, wa, address, clean(b.note, 200), buyer ? hash(buyer) : "",
      method, method === "pickup" ? prod.sdistrict : district, !!prod.sadv && method !== "pickup",
-     account?.id ?? null, orderCode, districtRow?.id ?? prod.sdistrict_id ?? null]);
+     account?.id ?? null, orderCode, districtRow?.id ?? prod.sdistrict_id ?? null, variantSize, variantColor]);
   const order = ins.rows[0];
+  if (prod.stock_qty > 0) {
+    await p.query(
+      `UPDATE products SET stock_qty=GREATEST(stock_qty-$1,0),
+       stock=CASE WHEN stock_qty-$1<=0 THEN 'out' WHEN stock_qty-$1<=5 THEN 'low' ELSE stock END
+       WHERE id=$2`, [qty, productId]);
+  }
   const methodBn = method === "courier" ? "কুরিয়ার ডেলিভারি" : method === "own" ? "দোকানের নিজস্ব ডেলিভারি" : "দোকান থেকে পিকআপ";
-  const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার ${order.order_code}\nপণ্য: ${prod.name} × ${qty}\nডেলিভারি: ${methodBn}\nমোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;
+  const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার ${order.order_code}\nপণ্য: ${prod.name}${variantSize ? ` (Size: ${variantSize})` : ""}${variantColor ? ` (Color: ${variantColor})` : ""} × ${qty}\nডেলিভারি: ${methodBn}\nমোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;
   return NextResponse.json({
     order: { ...order, store_name: prod.store_name },
     whatsapp_url: `https://wa.me/${prod.store_whatsapp}?text=${encodeURIComponent(msg)}`,

@@ -18,7 +18,13 @@ export async function POST(req: Request) {
   const p = pool();
   const { rows } = await p.query("SELECT id FROM stores WHERE id=$1 AND hidden=FALSE AND (verification_status='verified' OR is_demo=TRUE)", [sid]);
   if (!rows[0]) return NextResponse.json({ error: "not found" }, { status: 404 });
-  await p.query("INSERT INTO reviews (store_id,author,rating,text) VALUES ($1,$2,$3,$4)", [sid, author, rating, text]);
+  const pid = parseInt(b.product_id) || null;
+  if (pid) {
+    const pr = await p.query("SELECT id FROM products WHERE id=$1 AND store_id=$2", [pid, sid]);
+    if (!pr.rows[0]) return NextResponse.json({ error: "পণ্য পাওয়া যায়নি" }, { status: 404 });
+  }
+  await p.query("INSERT INTO reviews (store_id,author,rating,text,product_id) VALUES ($1,$2,$3,$4,$5)",
+    [sid, author, rating, text, pid]);
   await p.query(
     "UPDATE stores SET rating=(SELECT ROUND(AVG(rating)::numeric,1) FROM reviews WHERE store_id=$1) WHERE id=$1", [sid]);
   return NextResponse.json({ ok: true }, { status: 201 });

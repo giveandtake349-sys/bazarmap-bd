@@ -14,16 +14,35 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   const p = pool();
   // Seller (store owner) can set any status; buyer can only cancel own order.
+  const before = (await p.query("SELECT * FROM orders WHERE id=$1", [oid])).rows[0];
   const seller = await p.query(
     `UPDATE orders o SET status=$1, updated_at=now() FROM stores s
      WHERE o.id=$2 AND s.id=o.store_id AND s.owner_hash=$3 RETURNING o.*`,
     [status, oid, token ? hash(token) : ""]);
-  if (seller.rows[0]) return NextResponse.json({ order: seller.rows[0] });
+  if (seller.rows[0]) {
+    if (before && before.status !== "delivered" && status === "delivered" && before.product_id) {
+      await p.query("UPDATE products SET sold_count=sold_count+$1 WHERE id=$2", [before.qty, before.product_id]);
+    }
+    if (before && ["cancelled", "returned"].includes(status) &&
+        !["cancelled", "returned", "delivered"].includes(before.status) && before.product_id) {
+      await p.query(
+        `UPDATE products SET stock_qty=CASE WHEN stock_qty>=0 THEN stock_qty+$1 ELSE stock_qty END,
+         stock=CASE WHEN stock='out' THEN 'in' ELSE stock END WHERE id=$2`, [before.qty, before.product_id]);
+    }
+    return NextResponse.json({ order: seller.rows[0] });
+  }
   if (status === "cancelled") {
     const buyer = await p.query(
       "UPDATE orders SET status='cancelled', updated_at=now() WHERE id=$1 AND buyer_hash=$2 AND status='new' RETURNING *",
       [oid, token ? hash(token) : ""]);
-    if (buyer.rows[0]) return NextResponse.json({ order: buyer.rows[0] });
+    if (buyer.rows[0]) {
+      if (before?.product_id) {
+        await p.query(
+          `UPDATE products SET stock_qty=CASE WHEN stock_qty>=0 THEN stock_qty+$1 ELSE stock_qty END,
+           stock=CASE WHEN stock='out' THEN 'in' ELSE stock END WHERE id=$2`, [before.qty, before.product_id]);
+      }
+      return NextResponse.json({ order: buyer.rows[0] });
+    }
   }
   return NextResponse.json({ error: "forbidden" }, { status: 403 });
 }

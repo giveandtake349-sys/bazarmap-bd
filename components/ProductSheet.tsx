@@ -1,9 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Product, bn, taka, CAT_EMOJI, CAT_BN, ownerToken, calcDelivery, DIVISIONS, DELIVERY_METHOD_BN, savedCustomer } from "@/lib/ui";
+import {
+  Product, Review, bn, taka, CAT_EMOJI, CAT_BN, ownerToken, calcDelivery, DIVISIONS,
+  DELIVERY_METHOD_BN, savedCustomer, loadCart, saveCart, productImages, stars,
+} from "@/lib/ui";
 import { ProductCard, HeartBtn } from "@/components/Widgets";
 
-export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenProduct, favIds, onToggleFav, flash }: {
+export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenProduct, favIds, onToggleFav, flash, onCategory, onCart }: {
   product: Product;
   onClose: () => void;
   onOpenStoreId: (id: number) => void;
@@ -11,10 +14,16 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   favIds: Set<number>;
   onToggleFav: (type: "store" | "product", id: number) => void;
   flash: (ok: boolean, t: string) => void;
+  onCategory: (cat: string) => void;
+  onCart: () => void;
 }) {
   const [p, setP] = useState<Product>(product);
   const [sameStore, setSameStore] = useState<Product[]>([]);
   const [similar, setSimilar] = useState<Product[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [imgIdx, setImgIdx] = useState(0);
+  const [size, setSize] = useState("");
+  const [color, setColor] = useState("");
   const [ordering, setOrdering] = useState(false);
   const [qty, setQty] = useState(1);
   const [form, setForm] = useState({ customer_name: "", phone: "", address: "", note: "", website: "" });
@@ -22,25 +31,32 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   const [district, setDistrict] = useState(product.store_district || "ঢাকা");
   const [districtId, setDistrictId] = useState(0);
   const [districtRows, setDistrictRows] = useState<any[]>([]);
-  useEffect(() => { fetch("/api/districts").then((r) => r.json()).then((d) => setDistrictRows(d.districts || [])).catch(() => {}); }, []);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ id: number; code: string; wa: string } | null>(null);
+  const [rev, setRev] = useState({ author: "", rating: 5, text: "" });
+
+  useEffect(() => { fetch("/api/districts").then((r) => r.json()).then((d) => setDistrictRows(d.districts || [])).catch(() => {}); }, []);
 
   useEffect(() => {
     setP(product); setDone(null); setOrdering(false); setQty(1); setMethod("courier");
+    setImgIdx(0); setSize(""); setColor("");
+    setDistrict(product.store_district || "ঢাকা");
     const acc = savedCustomer();
     if (acc) {
       setForm((f) => ({ ...f, customer_name: acc.customer.name,
         phone: acc.customer.phone.replace(/^88/, ""), address: acc.customer.address || f.address }));
       if (acc.customer.district) setDistrict(acc.customer.district);
     }
-    setDistrict(product.store_district || "ঢাকা");
     fetch(`/api/products/${product.id}`).then((r) => r.json()).then((d) => {
       if (d.product) setP(d.product);
-      setSameStore(d.same_store || []); setSimilar(d.similar || []);
+      setSameStore(d.same_store || []); setSimilar(d.similar || []); setReviews(d.reviews || []);
     }).catch(() => {});
+    document.querySelector(".product-page")?.scrollTo({ top: 0 });
   }, [product]);
 
+  const images = productImages(p);
+  const sizes = String(p.sizes || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const colors = String(p.colors || "").split(",").map((x) => x.trim()).filter(Boolean);
   const delivery = calcDelivery(
     { district: p.store_district, delivery_same: p.store_delivery_same, delivery_other: p.store_delivery_other, free_above: p.store_free_above },
     method, district, p.price * qty);
@@ -48,101 +64,217 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   const sameDistrict = district === p.store_district;
   const discount = p.old_price && p.old_price > p.price
     ? Math.round(((p.old_price - p.price) / p.old_price) * 100) : 0;
+  const rating = p.product_rating || p.store_rating || 0;
+
+  function variantOk() {
+    if (sizes.length && !size) { flash(false, "Size বেছে নিন"); return false; }
+    if (colors.length && !color) { flash(false, "Color বেছে নিন"); return false; }
+    return true;
+  }
+  function addToCart(openCart = false) {
+    if (!variantOk()) return;
+    const cart = loadCart();
+    const key = (i: any) => i.product_id === p.id && i.variant_size === size && i.variant_color === color;
+    const found = cart.find(key);
+    if (found) found.qty += qty;
+    else cart.push({
+      product_id: p.id, store_id: p.store_id, store_name: p.store_name || "",
+      store_district: p.store_district || "", name: p.name, price: p.price,
+      image_url: images[0] || "", qty, variant_size: size, variant_color: color,
+      delivery_same: p.store_delivery_same ?? 60, delivery_other: p.store_delivery_other ?? 120,
+      free_above: p.store_free_above ?? 1000,
+    });
+    saveCart(cart);
+    flash(true, "🛒 Cart-এ যোগ হয়েছে!");
+    if (openCart) onCart();
+  }
 
   async function placeOrder() {
+    if (!variantOk()) return;
     setBusy(true);
     const r = await fetch("/api/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-owner-token": ownerToken(),
         ...(savedCustomer() ? { "x-customer-token": savedCustomer()!.token } : {}) },
-      body: JSON.stringify({ product_id: p.id, qty, delivery_method: method, district, district_id: districtId || undefined, ...form }),
+      body: JSON.stringify({ product_id: p.id, qty, delivery_method: method, district,
+        district_id: districtId || undefined, variant_size: size, variant_color: color, ...form }),
     });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
     if (r.ok) {
       setDone({ id: d.order.id, code: d.order.order_code || "", wa: d.whatsapp_url });
-      flash(true, `🎉 অর্ডার #${bn(d.order.id)} নেওয়া হয়েছে!`);
+      flash(true, `🎉 অর্ডার ${d.order.order_code} নেওয়া হয়েছে!`);
     } else flash(false, d.error || "অর্ডার করা যায়নি, আবার চেষ্টা করুন।");
   }
 
+  async function submitReview() {
+    const r = await fetch("/api/reviews", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ store_id: p.store_id, product_id: p.id, ...rev }),
+    });
+    if (r.ok) {
+      setReviews([{ id: Date.now(), author: rev.author || "ক্রেতা", rating: rev.rating, text: rev.text, created_at: "" }, ...reviews]);
+      setRev({ author: "", rating: 5, text: "" }); flash(true, "রিভিউ দেওয়ার জন্য ধন্যবাদ!");
+    } else flash(false, "রিভিউ দেওয়া যায়নি।");
+  }
+
   return (
-    <div className="sheet-wrap" style={{ zIndex: 1400 }} onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ maxHeight: "96dvh" }}>
-        <div className="handle" />
-        <div style={{ padding: "4px 14px 10px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span className="pill pill-blue">{CAT_BN[p.category] || p.category || "পণ্য"}</span>
-            <span style={{ display: "flex", gap: 7 }}>
-              <HeartBtn active={favIds.has(p.id)} onClick={() => onToggleFav("product", p.id)} />
-              <button onClick={onClose} aria-label="বন্ধ করুন" className="close-btn">✕</button>
+    <div className="product-page">
+      <div className="product-topbar">
+        <button className="close-btn" onClick={onClose} aria-label="ফিরে যান">←</button>
+        <button className="product-search" onClick={onClose}>🔍 দোকান, পণ্য বা জেলা খুঁজুন…</button>
+        <button className="close-btn" onClick={onCart} aria-label="Cart">🛒</button>
+        <HeartBtn active={favIds.has(p.id)} onClick={() => onToggleFav("product", p.id)} />
+      </div>
+
+      <div className="product-scroll">
+        {/* Gallery */}
+        <div className="gallery">
+          {images.length
+            ? <img src={images[imgIdx]} alt={p.name} />
+            : <span style={{ fontSize: 84 }}>{CAT_EMOJI[p.category] || "🛍️"}</span>}
+          {discount > 0 && <span className="discount-badge" style={{ fontSize: 13, padding: "5px 10px" }}>-{bn(discount)}% ছাড়</span>}
+          {images.length > 1 && <span className="gallery-count">{bn(imgIdx + 1)}/{bn(images.length)}</span>}
+        </div>
+        {images.length > 1 && (
+          <div className="thumb-row">
+            {images.map((im, i) => (
+              <button key={i} className={`thumb ${i === imgIdx ? "active" : ""}`} onClick={() => setImgIdx(i)}>
+                <img src={im} alt="" />
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={{ padding: "13px 14px 0" }}>
+          {/* Title / rating / sold */}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button className="pill pill-blue" style={{ border: 0 }} onClick={() => onCategory(p.category)}>
+              {CAT_BN[p.category] || p.category}{p.subcategory ? ` · ${p.subcategory}` : ""} ›
+            </button>
+            {p.brand && <span className="pill pill-gray">{p.brand}</span>}
+            {p.sku && <span className="pill pill-gray">SKU: {p.sku}</span>}
+          </div>
+          <h1 style={{ margin: "9px 0 5px", fontSize: 20, lineHeight: 1.32 }}>{p.name}</h1>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12.5, fontWeight: 700, color: "#636366" }}>
+            <span style={{ color: "#FF9500" }}>★ {bn(rating || "—")}</span>
+            <span>{bn(p.product_review_count || 0)} রিভিউ</span>
+            <span>{bn(p.sold_count || 0)}টি বিক্রি হয়েছে</span>
+            <span>♥ {bn(p.favorite_count || 0)}</span>
+          </div>
+
+          {/* Price */}
+          <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <span style={{ fontSize: 26, fontWeight: 800, color: "#007AFF" }}>{taka(p.price)}</span>
+            {p.old_price && <span className="old-price" style={{ fontSize: 15 }}>{taka(p.old_price)}</span>}
+            {discount > 0 && <span className="pill pill-red">{bn(discount)}% ছাড়</span>}
+          </div>
+          <div style={{ marginTop: 7 }}>
+            {p.stock === "out" || p.stock_qty === 0
+              ? <span className="pill pill-red">স্টক শেষ</span>
+              : p.stock_qty !== undefined && p.stock_qty >= 0
+                ? <span className={`pill ${p.stock_qty <= 5 ? "pill-gold" : "pill-green"}`}>
+                    {p.stock_qty <= 5 ? `⚠️ মাত্র ${bn(p.stock_qty)}টি বাকি` : `স্টকে আছে (${bn(p.stock_qty)}টি)`}
+                  </span>
+                : <span className={`pill ${p.stock === "low" ? "pill-gold" : "pill-green"}`}>
+                    {p.stock === "low" ? "অল্প বাকি" : "স্টকে আছে"}
+                  </span>}
+          </div>
+
+          {/* Variants */}
+          {sizes.length > 0 && (
+            <div style={{ marginTop: 15 }}>
+              <b style={{ fontSize: 14 }}>Size {size && <span style={{ color: "#007AFF" }}>· {size}</span>}</b>
+              <div className="variant-row">
+                {sizes.map((x) => (
+                  <button key={x} className={`variant ${size === x ? "active" : ""}`} onClick={() => setSize(x)}>{x}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {colors.length > 0 && (
+            <div style={{ marginTop: 13 }}>
+              <b style={{ fontSize: 14 }}>Color {color && <span style={{ color: "#007AFF" }}>· {color}</span>}</b>
+              <div className="variant-row">
+                {colors.map((x) => (
+                  <button key={x} className={`variant ${color === x ? "active" : ""}`} onClick={() => setColor(x)}>{x}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 15 }}>
+            <b style={{ fontSize: 14 }}>পরিমাণ</b>
+            <span className="qty-stepper">
+              <button onClick={() => setQty(Math.max(1, qty - 1))}>−</button>
+              <b>{bn(qty)}</b>
+              <button onClick={() => setQty(Math.min(99, qty + 1))}>＋</button>
             </span>
           </div>
 
-          <div className="prod-hero">
-            {p.image_url ? <img src={p.image_url} alt={p.name} /> : (CAT_EMOJI[p.category] || "🛍️")}
-            {discount > 0 && <span className="discount-badge" style={{ fontSize: 12.5, padding: "4px 9px" }}>-{bn(discount)}% ছাড়</span>}
-          </div>
-
-          <h2 style={{ margin: "13px 0 3px", fontSize: 20, lineHeight: 1.3 }}>{p.name}</h2>
-          {p.description && <p style={{ color: "#636366", margin: "0 0 8px", fontSize: 14 }}>{p.description}</p>}
-          <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 23, fontWeight: 800, color: "#007AFF" }}>{taka(p.price)}</span>
-            {p.old_price && <span className="old-price" style={{ fontSize: 14 }}>{taka(p.old_price)}</span>}
-            {p.stock === "in" && <span className="pill pill-green">স্টকে আছে</span>}
-            {p.stock === "low" && <span className="pill pill-gold">অল্প বাকি — তাড়াতাড়ি অর্ডার করুন</span>}
-            {p.stock === "out" && <span className="pill pill-red">স্টক শেষ</span>}
+          {/* Delivery / payment / return / seller */}
+          <div className="group" style={{ marginTop: 16 }}>
+            <div className="group-row"><span>🚚 ডেলিভারি</span>
+              <b>{sameDistrict ? "১–২ দিন" : "২–৪ দিন"} · {delivery ? taka(delivery) : "ফ্রি"}</b></div>
+            <div className="group-row"><span>📍 আপনার জেলা</span>
+              <select value={district} onChange={(e) => {
+                  setDistrict(e.target.value);
+                  setDistrictId(districtRows.find((r) => r.name === e.target.value)?.id || 0);
+                }} style={{ border: 0, background: "#F2F2F7", borderRadius: 9, padding: "6px 8px", fontWeight: 700, fontSize: 13, maxWidth: "55%" }}>
+                {(districtRows.length
+                  ? [...new Set(districtRows.map((r) => r.division))].map((name) => ({
+                      name, districts: districtRows.filter((r) => r.division === name),
+                    }))
+                  : DIVISIONS
+                ).map((div: any) => (
+                  <optgroup key={div.name} label={`${div.name} বিভাগ`}>
+                    {div.districts.map((d: any) => <option key={d.name} value={d.name}>{d.name}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+            <div className="group-row"><span>💵 পেমেন্ট</span>
+              <b>COD — পণ্য হাতে পেয়ে টাকা{p.store_advance_required ? " (চার্জ অগ্রিম লাগতে পারে)" : ""}</b></div>
+            <div className="group-row"><span>↩️ রিটার্ন</span>
+              <b>{p.return_days ? `${bn(p.return_days)} দিনের মধ্যে` : "রিটার্ন নাই"}</b></div>
+            {p.warranty && <div className="group-row"><span>🛡️ ওয়ারেন্টি</span><b>{p.warranty}</b></div>}
+            {p.weight && <div className="group-row"><span>⚖️ ওজন</span><b>{p.weight}</b></div>}
+            {(p.store_free_above ?? 1000) > 0 && (
+              <div className="group-row"><span>🎁 ফ্রি ডেলিভারি</span><b>{taka(p.store_free_above ?? 1000)}+ অর্ডারে</b></div>
+            )}
           </div>
 
           {p.store_name && (
             <button className="store-strip" onClick={() => onOpenStoreId(p.store_id)}>
-              <span className="avatar" style={{ width: 40, height: 40, fontSize: 16, borderRadius: 12, background: `linear-gradient(135deg, ${p.store_color || "#007AFF"}, ${(p.store_color || "#007AFF")}88)` }}>
+              <span className="avatar" style={{ width: 44, height: 44, fontSize: 17, borderRadius: 13, background: `linear-gradient(135deg, ${p.store_color || "#007AFF"}, ${(p.store_color || "#007AFF")}88)` }}>
                 {p.store_name.trim()[0]}
               </span>
               <span style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
-                <span style={{ display: "block", fontWeight: 800, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {p.store_name}
+                <span style={{ display: "block", fontWeight: 800, fontSize: 14.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {p.store_name} {p.store_verified && <span style={{ color: "#007AFF" }}>✔</span>}
                 </span>
                 <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>
-                  {p.store_area}, {p.store_district} · COD available
+                  {p.store_area}, {p.store_district} · ★ {bn(p.store_rating || "—")}
+                  {p.store_verified ? " · ⭐ Verified Pro" : ""}
                 </span>
               </span>
-              <span style={{ color: "#007AFF", fontWeight: 700, fontSize: 12.5 }}>দোকান দেখুন ›</span>
+              <span className="pill pill-blue">দোকান দেখুন ›</span>
             </button>
           )}
 
+          {/* Order form / done */}
           {done ? (
-            <div className="card" style={{ textAlign: "center", marginTop: 14 }}>
+            <div className="card" style={{ textAlign: "center", marginTop: 16 }}>
               <div style={{ fontSize: 38 }}>🎉</div>
               <b style={{ fontSize: 16.5 }}>অর্ডার {done.code} নেওয়া হয়েছে!</b>
               <p style={{ color: "#636366", fontSize: 13.5, margin: "6px 0 12px" }}>
-                Seller আপনার অর্ডার dashboard-এ দেখতে পাবেন। Order code <b>{done.code}</b> মনে রাখুন — code ও মোবাইল নম্বর দিয়ে যেকোনো সময় অর্ডারের অবস্থা দেখতে পারবেন। এখন WhatsApp-এ বিবরণ পাঠিয়ে নিশ্চিত করুন।
+                Order code <b>{done.code}</b> মনে রাখুন — code ও মোবাইল নম্বর দিয়ে অর্ডারের অবস্থা দেখতে পারবেন।
+                এখন WhatsApp-এ বিবরণ পাঠিয়ে নিশ্চিত করুন।
               </p>
               <a className="btn btn-wa" href={done.wa} target="_blank" rel="noreferrer">💬 WhatsApp-এ অর্ডার পাঠান</a>
-              <button className="btn btn-soft" style={{ marginTop: 8 }} onClick={onClose}>বন্ধ করুন</button>
             </div>
-          ) : !ordering ? (
-            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-              <button className="btn btn-primary" style={{ flex: 1.4 }} disabled={p.stock === "out"}
-                onClick={() => setOrdering(true)}>
-                {p.stock === "out" ? "স্টক শেষ" : "🛒 অর্ডার করুন"}
-              </button>
-              {p.store_whatsapp && (
-                <a className="btn btn-wa" style={{ flex: 1 }}
-                  href={`https://wa.me/${p.store_whatsapp}?text=${encodeURIComponent(`আসসালামু আলাইকুম, BazarMap BD থেকে "${p.name}" (${taka(p.price)}) পণ্যটি সম্পর্কে জানতে চাই।`)}`}
-                  target="_blank" rel="noreferrer">💬 Message</a>
-              )}
-            </div>
-          ) : (
-            <div className="card" style={{ marginTop: 14 }}>
+          ) : ordering && (
+            <div className="card" style={{ marginTop: 16 }} id="order-form">
               <h3 style={{ margin: "0 0 11px", fontSize: 16 }}>অর্ডারের তথ্য দিন</h3>
-              <div className="field" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <label style={{ margin: 0 }}>পরিমাণ</label>
-                <span className="qty-stepper">
-                  <button onClick={() => setQty(Math.max(1, qty - 1))}>−</button>
-                  <b>{bn(qty)}</b>
-                  <button onClick={() => setQty(Math.min(99, qty + 1))}>＋</button>
-                </span>
-              </div>
               <div className="field"><label>ডেলিভারির ধরন *</label>
                 <div style={{ display: "grid", gap: 7 }}>
                   {(["courier", "own", "pickup"] as const).map((m) => {
@@ -166,87 +298,129 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
                     );
                   })}
                 </div>
-                {(p.store_free_above ?? 1000) > 0 && (
-                  <div style={{ fontSize: 12, color: "#1E9E4A", fontWeight: 700, marginTop: 6 }}>
-                    🎁 {taka(p.store_free_above ?? 1000)}+ অর্ডারে ডেলিভারি ফ্রি
-                  </div>
-                )}
-                {p.store_advance_required && method !== "pickup" && (
-                  <div style={{ fontSize: 12, color: "#B8860B", fontWeight: 700, marginTop: 4 }}>
-                    ⚠️ এই দোকানে ডেলিভারি চার্জ অগ্রিম দিতে হতে পারে — seller WhatsApp-এ জানাবেন।
-                  </div>
-                )}
               </div>
-              {method !== "pickup" && (
-                <div className="field"><label>আপনার জেলা *</label>
-                  <select value={district} onChange={(e) => {
-                      setDistrict(e.target.value);
-                      setDistrictId(districtRows.find((r) => r.name === e.target.value)?.id || 0);
-                    }}>
-                    {(districtRows.length
-                      ? [...new Set(districtRows.map((r) => r.division))].map((name) => ({
-                          name, districts: districtRows.filter((r) => r.division === name),
-                        }))
-                      : DIVISIONS
-                    ).map((div: any) => (
-                      <optgroup key={div.name} label={`${div.name} বিভাগ`}>
-                        {div.districts.map((d: any) => <option key={d.name} value={d.name}>{d.name}</option>)}
-                      </optgroup>
-                    ))}
-                  </select>
-                  <div style={{ fontSize: 12, color: "#8E8E93", fontWeight: 600, marginTop: 5 }}>
-                    আনুমানিক সময়: {sameDistrict ? "১–২ দিন (একই জেলা)" : "২–৪ দিন (অন্য জেলা)"}
-                  </div>
-                </div>
-              )}
               <div className="field"><label>আপনার নাম *</label>
                 <input placeholder="যেমন: রহিম উদ্দিন" value={form.customer_name}
                   onChange={(e) => setForm({ ...form, customer_name: e.target.value })} /></div>
               <div className="field"><label>মোবাইল নম্বর *</label>
                 <input placeholder="01XXXXXXXXX" inputMode="tel" value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
-              {method !== "pickup" && <div className="field"><label>ডেলিভারির ঠিকানা *</label>
-                <textarea rows={2} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, জেলা" value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>}
+              {method !== "pickup" && (
+                <div className="field"><label>ডেলিভারির ঠিকানা *</label>
+                  <textarea rows={2} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, জেলা" value={form.address}
+                    onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
+              )}
               <div className="field"><label>নোট (যদি থাকে)</label>
                 <input placeholder="যেমন: সন্ধ্যার পরে ডেলিভারি দিবেন" value={form.note}
                   onChange={(e) => setForm({ ...form, note: e.target.value })} /></div>
               <div className="group" style={{ marginBottom: 12 }}>
-                <div className="group-row"><span>পণ্য × {bn(qty)}</span><b>{taka(p.price * qty)}</b></div>
-                <div className="group-row"><span>ডেলিভারি চার্জ ({DELIVERY_METHOD_BN[method]})</span><b>{delivery ? taka(delivery) : "ফ্রি"}</b></div>
-                <div className="group-row"><span><b>সর্বমোট COD (পণ্য হাতে পেয়ে টাকা)</b></span><b style={{ color: "#007AFF", fontSize: 16 }}>{taka(total)}</b></div>
+                <div className="group-row"><span>পণ্য × {bn(qty)}{size ? ` · ${size}` : ""}{color ? ` · ${color}` : ""}</span><b>{taka(p.price * qty)}</b></div>
+                <div className="group-row"><span>ডেলিভারি চার্জ</span><b>{delivery ? taka(delivery) : "ফ্রি"}</b></div>
+                <div className="group-row"><span><b>সর্বমোট COD</b></span><b style={{ color: "#007AFF", fontSize: 16 }}>{taka(total)}</b></div>
               </div>
               <input style={{ display: "none" }} tabIndex={-1} autoComplete="off" value={form.website}
                 onChange={(e) => setForm({ ...form, website: e.target.value })} />
               <button className="btn btn-primary" disabled={busy} onClick={placeOrder}>
                 {busy ? "অর্ডার হচ্ছে…" : `অর্ডার নিশ্চিত করুন · ${taka(total)}`}
               </button>
-              <button className="btn btn-soft" style={{ marginTop: 8 }} onClick={() => setOrdering(false)}>ফিরে যান</button>
             </div>
           )}
 
+          {/* Description */}
+          <h2 className="section-title">পণ্যের বিবরণ</h2>
+          <div className="card" style={{ fontSize: 14, lineHeight: 1.65, color: "#3A3A3C", whiteSpace: "pre-wrap" }}>
+            {p.description || "বিবরণ দেওয়া হয়নি। বিস্তারিত জানতে WhatsApp-এ message করুন।"}
+            {(p.brand || p.subcategory || p.tags) && (
+              <div style={{ marginTop: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {p.brand && <span className="pill pill-gray">Brand: {p.brand}</span>}
+                {p.subcategory && <span className="pill pill-gray">{p.subcategory}</span>}
+                {String(p.tags || "").split(",").map((t) => t.trim()).filter(Boolean)
+                  .map((t) => <span key={t} className="pill pill-blue">#{t}</span>)}
+              </div>
+            )}
+          </div>
+
+          {/* Reviews */}
+          <h2 className="section-title">রিভিউ ({bn(reviews.length)})</h2>
+          {reviews.length === 0
+            ? <div className="empty" style={{ padding: "18px" }}>এখনো রিভিউ নেই। প্রথম রিভিউ দিন!</div>
+            : reviews.map((r) => (
+              <div key={r.id} className="card" style={{ marginBottom: 9, display: "flex", gap: 10 }}>
+                <div className="avatar" style={{ background: "#007AFF", width: 38, height: 38, fontSize: 16, borderRadius: 12 }}>
+                  {(r.author || "ক")[0]}
+                </div>
+                <div>
+                  <b>{r.author}</b> <span className="stars">{stars(r.rating)}</span>
+                  <div style={{ color: "#3A3A3C", marginTop: 2, fontSize: 14 }}>{r.text}</div>
+                </div>
+              </div>
+            ))}
+          <div className="card" style={{ marginTop: 4 }}>
+            <h3 style={{ marginTop: 0, fontSize: 15.5 }}>রিভিউ দিন</h3>
+            <div style={{ fontSize: 24, marginBottom: 8 }}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button key={n} onClick={() => setRev({ ...rev, rating: n })}
+                  style={{ border: 0, background: "none", fontSize: 24, color: n <= rev.rating ? "#FF9500" : "#D1D1D6", padding: 2 }}>★</button>
+              ))}
+            </div>
+            <div className="field"><input placeholder="আপনার নাম" value={rev.author}
+              onChange={(e) => setRev({ ...rev, author: e.target.value })} /></div>
+            <div className="field"><textarea placeholder="আপনার অভিজ্ঞতা লিখুন…" rows={2} value={rev.text}
+              onChange={(e) => setRev({ ...rev, text: e.target.value })} /></div>
+            <button className="btn btn-soft" onClick={submitReview}>রিভিউ পাঠান</button>
+          </div>
+
+          {/* Same store row */}
           {sameStore.length > 0 && (
             <>
-              <h3 className="section-title">এই দোকানের আরও পণ্য</h3>
-              <div className="prod-grid">
-                {sameStore.slice(0, 4).map((x) => (
-                  <ProductCard key={x.id} p={x} onTap={onOpenProduct} fav={favIds.has(x.id)} onFav={(y) => onToggleFav("product", y.id)} />
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <h2 className="section-title">এই দোকানের আরো পণ্য</h2>
+                <button className="link-btn" onClick={() => onOpenStoreId(p.store_id)}>সব পণ্য দেখুন ›</button>
+              </div>
+              <div className="h-row">
+                {sameStore.map((x) => (
+                  <div key={x.id} style={{ flex: "0 0 44%" }}>
+                    <ProductCard p={x} onTap={onOpenProduct} fav={favIds.has(x.id)}
+                      onFav={(y) => onToggleFav("product", y.id)} />
+                  </div>
                 ))}
               </div>
             </>
           )}
+
+          {/* Related */}
           {similar.length > 0 && (
             <>
-              <h3 className="section-title">একই ধরনের আরও পণ্য</h3>
+              <h2 className="section-title">সম্পর্কিত পণ্য</h2>
               <div className="prod-grid">
-                {similar.slice(0, 4).map((x) => (
-                  <ProductCard key={x.id} p={x} onTap={onOpenProduct} fav={favIds.has(x.id)} onFav={(y) => onToggleFav("product", y.id)} />
+                {similar.slice(0, 6).map((x) => (
+                  <ProductCard key={x.id} p={x} onTap={onOpenProduct} fav={favIds.has(x.id)}
+                    onFav={(y) => onToggleFav("product", y.id)} />
                 ))}
               </div>
             </>
           )}
-          <div style={{ height: 14 }} />
+          <div style={{ height: 18 }} />
         </div>
+      </div>
+
+      {/* Sticky bottom bar */}
+      <div className="product-bottombar">
+        {p.store_whatsapp && (
+          <a className="btn btn-wa" style={{ width: 52, flex: "0 0 auto" }}
+            href={`https://wa.me/${p.store_whatsapp}?text=${encodeURIComponent(`আসসালামু আলাইকুম, BazarMap BD থেকে "${p.name}" (${taka(p.price)}) পণ্যটি সম্পর্কে জানতে চাই।`)}`}
+            target="_blank" rel="noreferrer" aria-label="WhatsApp">💬</a>
+        )}
+        <button className="btn btn-soft" style={{ flex: 1 }} disabled={p.stock === "out" || p.stock_qty === 0}
+          onClick={() => addToCart(false)}>🛒 Cart-এ যোগ</button>
+        <button className="btn btn-primary" style={{ flex: 1.2 }} disabled={p.stock === "out" || p.stock_qty === 0}
+          onClick={() => {
+            if (!variantOk()) return;
+            setOrdering(true);
+            setTimeout(() => document.getElementById("order-form")?.scrollIntoView({ behavior: "smooth" }), 80);
+          }}>
+          {p.stock === "out" || p.stock_qty === 0 ? "স্টক শেষ" : "⚡ Buy Now"}
+        </button>
       </div>
     </div>
   );

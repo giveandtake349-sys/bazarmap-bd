@@ -19,6 +19,10 @@ export type Product = {
   store_name?: string; store_district?: string; store_area?: string; store_color?: string;
   store_whatsapp?: string; store_delivery_charge?: number; store_is_demo?: boolean;
   store_delivery_same?: number; store_delivery_other?: number; store_free_above?: number; store_advance_required?: boolean;
+  images?: string; brand?: string; subcategory?: string; sizes?: string; colors?: string;
+  stock_qty?: number; weight?: string; return_days?: number; warranty?: string; tags?: string;
+  sku?: string; sold_count?: number; favorite_count?: number; product_rating?: number;
+  product_review_count?: number; store_rating?: number; store_verified?: boolean;
 };
 export type Review = { id: number; author: string; rating: number; text: string; created_at: string };
 export type Order = {
@@ -27,6 +31,7 @@ export type Order = {
   customer_name: string; phone: string; address: string; note: string;
   status: string; created_at: string; store_name?: string; store_whatsapp?: string;
   delivery_method?: string; district?: string; advance_required?: boolean; order_code?: string;
+  variant_size?: string; variant_color?: string;
 };
 
 export const bn = (n: number | string) => String(n).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
@@ -109,3 +114,24 @@ export function savedCustomer(): { customer: Customer; token: string } | null {
     return raw ? JSON.parse(raw) : null;
   } catch { return null; }
 }
+
+export type CartItem = {
+  product_id: number; store_id: number; store_name: string; store_district: string;
+  name: string; price: number; image_url: string; qty: number;
+  variant_size: string; variant_color: string;
+  delivery_same: number; delivery_other: number; free_above: number;
+};
+export function loadCart(): CartItem[] {
+  try { return JSON.parse(localStorage.getItem("bm_cart") || "[]"); } catch { return []; }
+}
+export function saveCart(items: CartItem[]) {
+  localStorage.setItem("bm_cart", JSON.stringify(items));
+  window.dispatchEvent(new Event("bm-cart"));
+}
+export const productImages = (p: Product): string[] => {
+  try {
+    const arr = JSON.parse(p.images || "[]");
+    if (Array.isArray(arr) && arr.length) return arr.slice(0, 5);
+  } catch { /* ignore */ }
+  return p.image_url ? [p.image_url] : [];
+};

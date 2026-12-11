@@ -23,7 +23,17 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const similar = (await p.query(
     `${join} AND p.store_id<>$1 AND (p.category=$2 OR s.category=$2) ORDER BY s.featured DESC, p.created_at DESC LIMIT 6`,
     [product.store_id, product.category || product.store_category])).rows;
-  return NextResponse.json({ product, same_store: sameStore, similar });
+  const fav = (await p.query(
+    "SELECT COUNT(*)::int AS c FROM favorites WHERE item_type='product' AND item_id=$1", [pid])).rows[0];
+  const rev = (await p.query(
+    `SELECT COALESCE(ROUND(AVG(rating)::numeric,1),0) AS avg, COUNT(*)::int AS c
+     FROM reviews WHERE product_id=$1`, [pid])).rows[0];
+  const productReviews = (await p.query(
+    "SELECT * FROM reviews WHERE product_id=$1 ORDER BY created_at DESC LIMIT 30", [pid])).rows;
+  return NextResponse.json({
+    product: { ...product, favorite_count: fav.c, product_rating: Number(rev.avg), product_review_count: rev.c },
+    same_store: sameStore, similar, reviews: productReviews,
+  });
 }
 
 async function ownProduct(req: Request, pid: number) {
@@ -59,6 +69,24 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (b.image_url !== undefined) {
     if (!validImage(String(b.image_url))) return NextResponse.json({ error: "ছবি ঠিকমতো দিন" }, { status: 400 });
     await pool().query("UPDATE products SET image_url=$1 WHERE id=$2", [String(b.image_url), pid]);
+  }
+  for (const [k, max] of [["brand",60],["subcategory",60],["sizes",200],["colors",200],["weight",40],["warranty",120],["tags",300],["sku",60]] as [string,number][]) {
+    if (b[k] !== undefined) await pool().query(`UPDATE products SET ${k}=$1 WHERE id=$2`, [clean(b[k], max), pid]);
+  }
+  if (b.stock_qty !== undefined && Number.isFinite(parseInt(b.stock_qty))) {
+    const q = Math.max(0, Math.min(100000, parseInt(b.stock_qty)));
+    await pool().query("UPDATE products SET stock_qty=$1, stock=$2 WHERE id=$3",
+      [q, q === 0 ? "out" : q <= 5 ? "low" : "in", pid]);
+  }
+  if (b.return_days !== undefined && Number.isFinite(parseInt(b.return_days))) {
+    await pool().query("UPDATE products SET return_days=$1 WHERE id=$2",
+      [Math.max(0, Math.min(90, parseInt(b.return_days))), pid]);
+  }
+  if (Array.isArray(b.images)) {
+    const imgs = b.images.slice(0, 5).map(String);
+    for (const im of imgs) if (!validImage(im)) return NextResponse.json({ error: "ছবি ঠিকমতো দিন" }, { status: 400 });
+    await pool().query("UPDATE products SET images=$1, image_url=$2 WHERE id=$3",
+      [JSON.stringify(imgs), imgs[0] || "", pid]);
   }
   await pool().query("UPDATE products SET updated_at=now() WHERE id=$1", [pid]);
   return NextResponse.json({ ok: true });
