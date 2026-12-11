@@ -6,16 +6,16 @@ import ProductSheet from "@/components/ProductSheet";
 import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields } from "@/components/Widgets";
 import {
   Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
-  DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, loadCart, saveCart, CartItem, calcDelivery,
+  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, loadCart, saveCart, CartItem, calcDelivery,
 } from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
 const PinPicker = dynamic(() => import("@/components/MapView").then((m) => m.PinPicker), { ssr: false });
 
-type Tab = "map" | "shops" | "add" | "mine" | "more";
+type Tab = "home" | "map" | "shops" | "add" | "mine" | "more";
 
 export default function Home() {
-  const [tab, setTab] = useState<Tab>("map");
+  const [tab, setTab] = useState<Tab>("home");
   const [stores, setStores] = useState<Store[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [districtCounts, setDistrictCounts] = useState<Record<string, number>>({});
@@ -76,6 +76,34 @@ export default function Home() {
       });
     } catch { loadFavs(); }
   }
+
+  const [recent, setRecent] = useState<Product[]>([]);
+  useEffect(() => {
+    try { setRecent(JSON.parse(localStorage.getItem("bm_recent") || "[]")); } catch { /* ignore */ }
+  }, []);
+  function viewProduct(prod: Product) {
+    setSelectedProduct(prod);
+    setRecent((prev) => {
+      const next = [prod, ...prev.filter((x) => x.id !== prod.id)].slice(0, 10);
+      try { localStorage.setItem("bm_recent", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }
+  const [countdown, setCountdown] = useState("");
+  useEffect(() => {
+    const tick = () => {
+      const end = new Date(); end.setHours(23, 59, 59, 999);
+      const ms = Math.max(0, end.getTime() - Date.now());
+      const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), sec = Math.floor(ms % 60000 / 1000);
+      setCountdown(`${bn(String(h).padStart(2, "0"))}:${bn(String(m).padStart(2, "0"))}:${bn(String(sec).padStart(2, "0"))}`);
+    };
+    tick(); const t = setInterval(tick, 1000); return () => clearInterval(t);
+  }, []);
+  const [promoIdx, setPromoIdx] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setPromoIdx((i) => i + 1), 4000);
+    return () => clearInterval(t);
+  }, []);
 
   async function openStoreId(id: number) {
     const found = stores.find((s) => s.id === id);
@@ -206,8 +234,144 @@ export default function Home() {
     </>
   );
 
+  const offers = [...products]
+    .filter((x) => x.old_price && x.old_price > x.price)
+    .sort((a, b) => ((b.old_price! - b.price) / b.old_price!) - ((a.old_price! - a.price) / a.old_price!));
+  const homeOffers = offers.length ? offers : products;
+  const nearbyStores = [...stores].sort((a, b) =>
+    Number(b.district === district) - Number(a.district === district) ||
+    Number(b.featured) - Number(a.featured) || (b.rating || 0) - (a.rating || 0));
+  const favCats = new Set(products.filter((x) => favProducts.has(x.id)).map((x) => x.category));
+  const recentCats = new Set(recent.map((x) => x.category));
+  const recommended = products.filter((x) =>
+    (favCats.has(x.category) || recentCats.has(x.category)) && !recent.some((r) => r.id === x.id)).slice(0, 6);
+  const promos = [
+    ...stores.filter((x) => x.featured).slice(0, 3).map((x) => ({
+      title: `⭐ ${x.name}`, sub: `${x.area}, ${x.district} · ★ ${bn(x.rating || "—")}`, store: x as Store | null })),
+    { title: "🚚 সারা দেশে COD ডেলিভারি", sub: "পণ্য হাতে পেয়ে টাকা দিন · ৬৪ জেলা", store: null },
+    { title: "🏪 Free দোকান খুলুন", sub: "Facebook Page 500+ follower বা Trade License", store: null },
+  ];
+  const promo = promos[promoIdx % promos.length];
+
   return (
     <div className="app">
+      {tab === "home" && (
+        <div className="pad" style={{ paddingTop: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+              <span className="avatar" style={{ width: 38, height: 38, borderRadius: 12, background: "#111", fontSize: 18 }}>🗺️</span>
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 18, lineHeight: 1.1 }}>BazarMap BD</div>
+                <div style={{ color: "#8E8E93", fontSize: 11.5, fontWeight: 600 }}>৬৪ জেলার বাজার এক জায়গায়</div>
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <button className="close-btn" aria-label="Refresh" onClick={() => { setLoading(true); load(); flash(true, "↻ নতুন তথ্য এসেছে"); }}>↻</button>
+              <select value={district} onChange={(e) => setDistrict(e.target.value)}
+                style={{ border: 0, background: "#fff", borderRadius: 999, padding: "8px 10px", fontWeight: 700, fontSize: 12.5, boxShadow: "0 1px 3px rgba(0,0,0,.07)", maxWidth: 128 }}>
+                <option>সব জেলা</option>
+                {districtRows.map((d) => <option key={d.name} value={d.name}>📍 {d.name}</option>)}
+              </select>
+            </div>
+          </div>
+          <div style={{ height: 11 }} />
+          {searchBox(false)}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 9 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#8E8E93" }}>🔥 Trending:</span>
+            {["পাঞ্জাবি", "ঢাকা", "মাছ", "মোবাইল", "শাড়ি"].map((t) => (
+              <button key={t} className="chip" style={{ padding: "5px 10px", fontSize: 12 }}
+                onClick={() => setQuery(t)}>{t}</button>
+            ))}
+          </div>
+          {notice && <div className={`notice ${notice.ok ? "notice-ok" : "notice-err"}`} style={{ marginTop: 11 }}>{notice.text}</div>}
+
+          <button className="promo-banner" onClick={() => promo.store ? setSelected(promo.store) : setTab("add")}>
+            <span style={{ flex: 1, textAlign: "left" }}>
+              <span style={{ display: "block", fontWeight: 800, fontSize: 16 }}>{promo.title}</span>
+              <span style={{ display: "block", opacity: .85, fontSize: 12.5, fontWeight: 600, marginTop: 2 }}>{promo.sub}</span>
+            </span>
+            <span style={{ fontSize: 20 }}>›</span>
+          </button>
+          <div style={{ display: "flex", gap: 5, justifyContent: "center", marginTop: 7 }}>
+            {promos.map((_, i) => (
+              <button key={i} aria-label={`Promo ${i + 1}`} onClick={() => setPromoIdx(i)}
+                style={{ width: i === promoIdx % promos.length ? 16 : 6, height: 6, borderRadius: 99, border: 0,
+                  background: i === promoIdx % promos.length ? "#007AFF" : "#D1D1D6", padding: 0 }} />
+            ))}
+          </div>
+
+          <div className="map-card">
+            <MapView stores={filtered} selected={selected?.id ?? null} onSelect={setSelected} height="185px" focus={focus} />
+            <button className="map-big-btn" onClick={() => setTab("map")}>🗺️ বড় Map দেখুন</button>
+          </div>
+
+          <div className="cat-row">
+            {CATEGORIES.map((c) => (
+              <button key={c} className="cat-icon" onClick={() => { setCat(c); setTab("shops"); window.scrollTo({ top: 0 }); }}>
+                <span className="cat-icon-circle">{CAT_EMOJI[c]}</span>
+                <span>{CAT_BN[c]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h2 className="section-title" style={{ fontSize: 17 }}>⚡ Flash Sale</h2>
+            <span className="pill pill-red">⏰ শেষ হতে {countdown}</span>
+          </div>
+          {loading ? <SkeletonCards n={2} /> : homeOffers.length ? (
+            <div className="h-row">
+              {homeOffers.slice(0, 8).map((x) => (
+                <div key={x.id} style={{ flex: "0 0 44%" }}>
+                  <ProductCard p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
+                    onFav={(y) => toggleFav("product", y.id)} />
+                </div>
+              ))}
+            </div>
+          ) : <EmptyState icon="🔥" title="আজকের অফার শীঘ্রই আসছে" sub="নতুন দোকান যোগ হলেই অফার এখানে দেখাবে।" />}
+
+          <h2 className="section-title" style={{ fontSize: 17 }}>🔥 আজকের অফার</h2>
+          {loading ? <SkeletonCards n={2} /> : (
+            <div className="prod-grid">
+              {homeOffers.slice(0, 6).map((x) => (
+                <ProductCard key={x.id} p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
+                  onFav={(y) => toggleFav("product", y.id)} />
+              ))}
+            </div>
+          )}
+
+          {recent.length > 0 && (
+            <>
+              <h2 className="section-title" style={{ fontSize: 17 }}>👀 সম্প্রতি দেখেছেন</h2>
+              <div className="h-row">
+                {recent.map((x) => (
+                  <div key={x.id} style={{ flex: "0 0 44%" }}>
+                    <ProductCard p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
+                      onFav={(y) => toggleFav("product", y.id)} />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {recommended.length > 0 && (
+            <>
+              <h2 className="section-title" style={{ fontSize: 17 }}>💡 আপনার জন্য সাজেশন</h2>
+              <div className="prod-grid">
+                {recommended.map((x) => (
+                  <ProductCard key={x.id} p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
+                    onFav={(y) => toggleFav("product", y.id)} />
+                ))}
+              </div>
+            </>
+          )}
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h2 className="section-title" style={{ fontSize: 17 }}>🏪 কাছের দোকান</h2>
+            <button className="link-btn" onClick={() => setTab("shops")}>সব দোকান ›</button>
+          </div>
+          <StoreList stores={nearbyStores.slice(0, 6)} loading={loading} onSelect={setSelected}
+            favIds={favStores} onFav={(id) => toggleFav("store", id)} />
+        </div>
+      )}
       {tab === "map" && (
         <div>
           <div style={{ position: "relative" }}>
@@ -290,20 +454,20 @@ export default function Home() {
       {tab === "mine" && <MyStores onSelect={setSelected} flash={flash} reload={load} goAdd={() => setTab("add")} />}
       {tab === "more" && (
         <More flash={flash} favStores={favStores} favProducts={favProducts}
-          onToggleFav={toggleFav} onSelectStore={setSelected} onSelectProduct={setSelectedProduct}
+          onToggleFav={toggleFav} onSelectStore={setSelected} onSelectProduct={viewProduct}
           pickDistrict={pickDistrict} districtCounts={districtCounts} districtRows={districtRows}
-          goAdd={() => setTab("add")} goGuest={() => setTab("map")} />
+          goAdd={() => setTab("add")} goGuest={() => setTab("home")} goMine={() => setTab("mine")} />
       )}
 
       {selected && (
         <ShopSheet store={selected} onClose={() => setSelected(null)}
-          onOpenProduct={setSelectedProduct}
+          onOpenProduct={viewProduct}
           onOpenStore={(s) => setSelected(s)}
           favStoreIds={favStores} favProductIds={favProducts} onToggleFav={toggleFav} />
       )}
       {selectedProduct && (
         <ProductSheet product={selectedProduct} onClose={() => setSelectedProduct(null)}
-          onOpenStoreId={openStoreId} onOpenProduct={setSelectedProduct}
+          onOpenStoreId={openStoreId} onOpenProduct={viewProduct}
           favIds={favProducts} onToggleFav={toggleFav} flash={flash}
           onCategory={(c) => { setCat(c); setSelectedProduct(null); setTab("shops"); window.scrollTo({ top: 0 }); }}
           onCart={() => setCartOpen(true)} />
@@ -322,11 +486,15 @@ export default function Home() {
 
       <nav className="tabbar">
         <div className="tabbar-inner">
-          <button className={`tab ${tab === "map" ? "active" : ""}`} onClick={() => setTab("map")}><span className="ic">🗺️</span>মানচিত্র</button>
-          <button className={`tab ${tab === "shops" ? "active" : ""}`} onClick={() => setTab("shops")}><span className="ic">🏪</span>দোকান</button>
+          <button className={`tab ${tab === "home" ? "active" : ""}`} onClick={() => setTab("home")}><span className="ic">🏠</span>Home</button>
+          <button className={`tab ${tab === "map" ? "active" : ""}`} onClick={() => setTab("map")}><span className="ic">🗺️</span>Map</button>
           <button className={`tab tab-add ${tab === "add" ? "active" : ""}`} onClick={() => setTab("add")}><span className="ic">＋</span>যোগ করুন</button>
-          <button className={`tab ${tab === "mine" ? "active" : ""}`} onClick={() => setTab("mine")}><span className="ic">👤</span>আমার দোকান</button>
-          <button className={`tab ${tab === "more" ? "active" : ""}`} onClick={() => setTab("more")}><span className="ic">•••</span>আরও</button>
+          <button className="tab" onClick={() => setCartOpen(true)}>
+            <span className="ic" style={{ position: "relative" }}>🛒
+              {cart.length > 0 && <span className="tab-badge">{bn(cart.reduce((a, i) => a + i.qty, 0))}</span>}
+            </span>Cart
+          </button>
+          <button className={`tab ${tab === "more" || tab === "mine" ? "active" : ""}`} onClick={() => setTab("more")}><span className="ic">👤</span>Account</button>
         </div>
       </nav>
     </div>
@@ -1102,7 +1270,7 @@ function PinBoxes({ value, onChange }: { value: string; onChange: (v: string) =>
 
 function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
   flash: (ok: boolean, t: string) => void; onCancelOrder: (o: Order) => void;
-  goAdd: () => void; goGuest: () => void;
+  goAdd: () => void; goGuest: () => void; goMine?: () => void;
 }) {
   const [acc, setAcc] = useState<{ customer: Customer; token: string } | null>(null);
   const [mode, setMode] = useState<"login" | "register">("register");
@@ -1298,13 +1466,13 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
   );
 }
 
-function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts, districtRows, goAdd, goGuest }: {
+function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts, districtRows, goAdd, goGuest, goMine }: {
   flash: (ok: boolean, t: string) => void;
   favStores: Set<number>; favProducts: Set<number>;
   onToggleFav: (type: "store" | "product", id: number) => void;
   onSelectStore: (s: Store) => void; onSelectProduct: (p: Product) => void;
   pickDistrict: (d: string) => void; districtCounts: Record<string, number>; districtRows: any[];
-  goAdd: () => void; goGuest: () => void;
+  goAdd: () => void; goGuest: () => void; goMine: () => void;
 }) {
   const [section, setSection] = useState<"account" | "fav" | "orders" | "plans">("account");
   const [favData, setFavData] = useState<{ stores: Store[]; products: Product[] }>({ stores: [], products: [] });
@@ -1355,7 +1523,14 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
 
   return (
     <div className="pad">
-      <h1 className="large-title">আরও</h1>
+      <h1 className="large-title">Account</h1>
+      <button className="store-strip" onClick={goMine}>
+        <span className="avatar" style={{ width: 42, height: 42, borderRadius: 13, background: "#111", fontSize: 19 }}>🏪</span>
+        <span style={{ flex: 1, textAlign: "left" }}>
+          <b style={{ display: "block", fontSize: 14.5 }}>আমার দোকান (Seller)</b>
+          <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>Dashboard, পণ্য, অর্ডার, stats</span>
+        </span><span>›</span>
+      </button>
       <p className="subtitle">BazarMap BD — বাংলাদেশের ৬৪ জেলার প্রতিটি দোকান, এক map-এ।</p>
 
       <div className="seg" style={{ marginBottom: 14 }}>

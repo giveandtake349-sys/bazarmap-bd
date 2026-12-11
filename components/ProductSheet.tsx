@@ -124,6 +124,13 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
         <button className="close-btn" onClick={onClose} aria-label="ফিরে যান">←</button>
         <button className="product-search" onClick={onClose}>🔍 দোকান, পণ্য বা জেলা খুঁজুন…</button>
         <button className="close-btn" onClick={onCart} aria-label="Cart">🛒</button>
+        <button className="close-btn" aria-label="Share" onClick={async () => {
+          const text = `${p.name} — ${taka(p.price)} · ${p.store_name || ""}, ${p.store_district || ""} | BazarMap BD ${location.href}`;
+          try {
+            if (navigator.share) await navigator.share({ title: p.name, text, url: location.href });
+            else { await navigator.clipboard.writeText(text); flash(true, "🔗 Link copy হয়েছে!"); }
+          } catch { /* user cancelled */ }
+        }}>↗</button>
         <HeartBtn active={favIds.has(p.id)} onClick={() => onToggleFav("product", p.id)} />
       </div>
 
