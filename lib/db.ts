@@ -78,9 +78,6 @@ export async function ensureDb(): Promise<void> {
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS delivery_other INT NOT NULL DEFAULT 120;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS free_above INT NOT NULL DEFAULT 1000;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS advance_required BOOLEAN NOT NULL DEFAULT FALSE;
-        ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT NOT NULL DEFAULT 'courier';
-        ALTER TABLE orders ADD COLUMN IF NOT EXISTS district TEXT NOT NULL DEFAULT '';
-        ALTER TABLE orders ADD COLUMN IF NOT EXISTS advance_required BOOLEAN NOT NULL DEFAULT FALSE;
         CREATE TABLE IF NOT EXISTS orders (
           id SERIAL PRIMARY KEY,
           store_id INT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
@@ -95,6 +92,9 @@ export async function ensureDb(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT NOT NULL DEFAULT 'courier';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS district TEXT NOT NULL DEFAULT '';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS advance_required BOOLEAN NOT NULL DEFAULT FALSE;
         CREATE TABLE IF NOT EXISTS favorites (
           id SERIAL PRIMARY KEY,
           device_hash TEXT NOT NULL, item_type TEXT NOT NULL, item_id INT NOT NULL,
