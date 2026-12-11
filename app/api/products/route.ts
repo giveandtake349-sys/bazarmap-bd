@@ -10,6 +10,7 @@ export async function GET(req: Request) {
   const cat = url.searchParams.get("category") || "";
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
   const district = url.searchParams.get("district") || "";
+  const districtId = parseInt(url.searchParams.get("district_id") || "") || 0;
   const { rows } = await pool().query(
     `SELECT p.*, s.name AS store_name, s.district AS store_district, s.area AS store_area,
      s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
@@ -17,11 +18,11 @@ export async function GET(req: Request) {
      FROM products p JOIN stores s ON s.id=p.store_id
      WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)
        AND ($1='' OR p.category=$1 OR s.category=$1)
-       AND ($2='' OR s.district=$2)
+       AND ($2='' OR s.district=$2) AND ($4=0 OR s.district_id=$4)
        AND ($3='' OR lower(p.name) LIKE '%'||$3||'%' OR lower(s.name) LIKE '%'||$3||'%'
             OR lower(s.area) LIKE '%'||$3||'%' OR s.district LIKE '%'||$3||'%')
      ORDER BY s.featured DESC, p.created_at DESC LIMIT 200`,
-    [CATEGORIES.includes(cat) ? cat : "", district, q]);
+    [CATEGORIES.includes(cat) ? cat : "", district, q, districtId]);
   return NextResponse.json({ products: rows });
 }
 

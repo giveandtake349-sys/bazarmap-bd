@@ -27,7 +27,9 @@ export async function GET(req: Request) {
      (SELECT COALESCE(SUM(wa_clicks),0)::int FROM stores) wa_clicks,
      (SELECT COALESCE(SUM(call_clicks),0)::int FROM stores) call_clicks`)).rows[0];
   const districtCounts = (await p.query(
-    "SELECT district, COUNT(*)::int AS stores FROM stores GROUP BY district ORDER BY stores DESC")).rows;
+    `SELECT d.id, d.name_bn AS district, d.division, COUNT(s.id)::int AS stores
+     FROM districts d LEFT JOIN stores s ON s.district_id=d.id
+     GROUP BY d.id ORDER BY stores DESC, d.name_bn`)).rows;
   const stores = (await p.query(
     `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.facebook,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,s.verification_status,s.verify_path,s.verify_name,s.doc_type,s.doc_last4,s.doc_photo,s.fb_followers,s.bkash,s.agreement,s.reject_reason,s.verification_level,s.doc_verified,s.trade_license,s.trade_photo,
      (SELECT COUNT(*)::int FROM orders WHERE store_id=s.id) order_count,

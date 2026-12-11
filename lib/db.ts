@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 import crypto from "crypto";
 import { DEMO_STORES } from "./seed";
-import { DISTRICT_NAMES } from "./districts";
+import { DISTRICT_NAMES, ALL_DISTRICTS } from "./districts";
 
 declare global { var __bmPool: Pool | undefined; var __bmReady: Promise<void> | undefined; }
 
@@ -115,6 +115,12 @@ export async function ensureDb(): Promise<void> {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id INT;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_code TEXT NOT NULL DEFAULT '';
         CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_code ON orders(order_code) WHERE order_code<>'';
+        CREATE TABLE IF NOT EXISTS districts (
+          id SERIAL PRIMARY KEY, name_bn TEXT NOT NULL UNIQUE, name_en TEXT NOT NULL,
+          division TEXT NOT NULL, lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL
+        );
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS district_id INT REFERENCES districts(id);
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS district_id INT REFERENCES districts(id);
         CREATE TABLE IF NOT EXISTS customers (
           id SERIAL PRIMARY KEY, phone TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '',
           pin_hash TEXT NOT NULL, district TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
@@ -148,6 +154,17 @@ export async function ensureDb(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_reviews_store ON reviews(store_id);
         CREATE INDEX IF NOT EXISTS idx_rate ON rate_events(ip_hash, action, created_at);
       `);
+      for (const d of ALL_DISTRICTS) {
+        await p.query(
+          `INSERT INTO districts (name_bn,name_en,division,lat,lng) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (name_bn) DO UPDATE SET name_en=EXCLUDED.name_en, division=EXCLUDED.division,
+             lat=EXCLUDED.lat, lng=EXCLUDED.lng`,
+          [d.name, d.en, d.division, d.lat, d.lng]);
+      }
+      await p.query(`UPDATE stores s SET district_id=d.id FROM districts d
+                     WHERE s.district_id IS NULL AND d.name_bn=s.district`);
+      await p.query(`UPDATE orders o SET district_id=d.id FROM districts d
+                     WHERE o.district_id IS NULL AND d.name_bn=o.district`);
       const { rows } = await p.query("SELECT COUNT(*)::int AS c FROM stores");
       if (rows[0].c === 0) await seed(p);
     })().catch((e) => { global.__bmReady = undefined; throw e; });
@@ -279,3 +296,17 @@ export const normBdPhone = (v: any) => {
   if (/^01[3-9]\d{8}$/.test(d)) return "88" + d;
   return "";
 };
+
+export async function resolveDistrict(idRaw: any, nameRaw: any) {
+  const p = pool();
+  const id = parseInt(idRaw);
+  if (idRaw !== undefined && idRaw !== null && idRaw !== "") {
+    if (!id) return null;
+    const { rows } = await p.query("SELECT * FROM districts WHERE id=$1", [id]);
+    return rows[0] || null;
+  }
+  const name = String(nameRaw ?? "").trim();
+  if (!name) return null;
+  const { rows } = await p.query("SELECT * FROM districts WHERE name_bn=$1", [name]);
+  return rows[0] || null;
+}

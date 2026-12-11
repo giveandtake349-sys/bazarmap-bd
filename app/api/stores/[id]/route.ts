@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, CATEGORIES, TYPES, DISTRICTS, validImage, validateVerification } from "@/lib/db";
+import { pool, ensureDb, hash, CATEGORIES, TYPES, DISTRICTS, validImage, validateVerification, resolveDistrict } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +55,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   };
   if (b.category !== undefined && CATEGORIES.includes(b.category)) { vals.push(b.category); fields.push(`category=$${vals.length}`); }
   if (b.type !== undefined && TYPES.includes(b.type)) { vals.push(b.type); fields.push(`type=$${vals.length}`); }
-  if (b.district !== undefined && DISTRICTS.includes(b.district)) { vals.push(b.district); fields.push(`district=$${vals.length}`); }
+  if (b.district !== undefined || b.district_id !== undefined) {
+    const dRow = await resolveDistrict(b.district_id, b.district);
+    if (!dRow) return NextResponse.json({ error: "সঠিক জেলা বেছে নিন" }, { status: 400 });
+    vals.push(dRow.name_bn); fields.push(`district=$${vals.length}`);
+    vals.push(dRow.id); fields.push(`district_id=$${vals.length}`);
+  }
   if (b.whatsapp !== undefined) {
     const wa = clean(b.whatsapp, 20).replace(/[^\d]/g, "");
     if (!/^8801[3-9]\d{8}$/.test(wa) && !/^01[3-9]\d{8}$/.test(wa)) {

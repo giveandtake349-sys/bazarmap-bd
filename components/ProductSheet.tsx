@@ -20,6 +20,9 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   const [form, setForm] = useState({ customer_name: "", phone: "", address: "", note: "", website: "" });
   const [method, setMethod] = useState<"courier" | "own" | "pickup">("courier");
   const [district, setDistrict] = useState(product.store_district || "ঢাকা");
+  const [districtId, setDistrictId] = useState(0);
+  const [districtRows, setDistrictRows] = useState<any[]>([]);
+  useEffect(() => { fetch("/api/districts").then((r) => r.json()).then((d) => setDistrictRows(d.districts || [])).catch(() => {}); }, []);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ id: number; code: string; wa: string } | null>(null);
 
@@ -52,7 +55,7 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
       method: "POST",
       headers: { "Content-Type": "application/json", "x-owner-token": ownerToken(),
         ...(savedCustomer() ? { "x-customer-token": savedCustomer()!.token } : {}) },
-      body: JSON.stringify({ product_id: p.id, qty, delivery_method: method, district, ...form }),
+      body: JSON.stringify({ product_id: p.id, qty, delivery_method: method, district, district_id: districtId || undefined, ...form }),
     });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
@@ -176,10 +179,18 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
               </div>
               {method !== "pickup" && (
                 <div className="field"><label>আপনার জেলা *</label>
-                  <select value={district} onChange={(e) => setDistrict(e.target.value)}>
-                    {DIVISIONS.map((div) => (
+                  <select value={district} onChange={(e) => {
+                      setDistrict(e.target.value);
+                      setDistrictId(districtRows.find((r) => r.name === e.target.value)?.id || 0);
+                    }}>
+                    {(districtRows.length
+                      ? [...new Set(districtRows.map((r) => r.division))].map((name) => ({
+                          name, districts: districtRows.filter((r) => r.division === name),
+                        }))
+                      : DIVISIONS
+                    ).map((div: any) => (
                       <optgroup key={div.name} label={`${div.name} বিভাগ`}>
-                        {div.districts.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+                        {div.districts.map((d: any) => <option key={d.name} value={d.name}>{d.name}</option>)}
                       </optgroup>
                     ))}
                   </select>

@@ -82,9 +82,17 @@ export function ImageField({ label, value, onChange, maxDim = 640 }: {
   );
 }
 
-export function DistrictGrid({ counts, selected, onPick }: {
+export function DistrictGrid({ counts, selected, onPick, rows }: {
   counts: Record<string, number>; selected: string; onPick: (district: string) => void;
+  rows?: { id: number; name: string; en: string; division: string; lat: number; lng: number; stores: number }[];
 }) {
+  const divisions = rows && rows.length
+    ? [...new Set(rows.map((r) => r.division))].map((name) => ({
+        name, en: name,
+        districts: rows.filter((r) => r.division === name)
+          .map((r) => ({ name: r.name, en: r.en, lat: r.lat, lng: r.lng })),
+      }))
+    : DIVISIONS;
   const [q, setQ] = useState("");
   const [openDiv, setOpenDiv] = useState<string | null>(null);
   const query = q.trim().toLowerCase();
@@ -94,7 +102,7 @@ export function DistrictGrid({ counts, selected, onPick }: {
         <span>🔍</span>
         <input placeholder="জেলা খুঁজুন… (যেমন: বান্দরবান / Bandarban)" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      {DIVISIONS.map((div) => {
+      {divisions.map((div) => {
         const list = div.districts.filter((d) =>
           !query || d.name.includes(query) || d.en.toLowerCase().includes(query));
         if (!list.length) return null;

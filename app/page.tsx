@@ -19,6 +19,7 @@ export default function Home() {
   const [stores, setStores] = useState<Store[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [districtCounts, setDistrictCounts] = useState<Record<string, number>>({});
+  const [districtRows, setDistrictRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Store | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -42,6 +43,7 @@ export default function Home() {
       const counts: Record<string, number> = {};
       for (const d of dd.districts || []) counts[d.name] = d.stores;
       setDistrictCounts(counts);
+      setDistrictRows(dd.districts || []);
     } catch { /* keep old data */ }
     setLoading(false);
   }
@@ -77,7 +79,7 @@ export default function Home() {
 
   function pickDistrict(name: string) {
     setDistrict(name);
-    const info = districtInfo(name);
+    const info = districtRows.find((d) => d.name === name) || districtInfo(name);
     if (info) setFocus({ lat: info.lat, lng: info.lng, zoom: 11, key: Date.now() });
     setTab("map");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -226,7 +228,7 @@ export default function Home() {
             {productSection(cat === "All" ? "জনপ্রিয় পণ্য" : `${CAT_BN[cat]} পণ্য`)}
             <h2 className="section-title" style={{ fontSize: 17 }}>৬৪ জেলা ঘুরে দেখুন</h2>
             <p className="subtitle" style={{ marginTop: -4 }}>জেলায় click করলেই map সেখানে যাবে আর ওই জেলার দোকান দেখাবে।</p>
-            <DistrictGrid counts={districtCounts} selected={district} onPick={pickDistrict} />
+            <DistrictGrid counts={districtCounts} selected={district} onPick={pickDistrict} rows={districtRows} />
           </div>
         </div>
       )}
@@ -242,10 +244,13 @@ export default function Home() {
             <div className="field" style={{ margin: 0 }}>
               <select value={district} onChange={(e) => setDistrict(e.target.value)}>
                 <option>সব জেলা</option>
-                {DIVISIONS.map((div) => (
-                  <optgroup key={div.name} label={`${div.name} বিভাগ`}>
-                    {div.districts.map((d) => (
-                      <option key={d.name} value={d.name}>{d.name} ({bn(districtCounts[d.name] || 0)})</option>
+                {(districtRows.length ? [...new Set(districtRows.map((r) => r.division))] : DIVISIONS.map((d) => d.name)).map((divName) => (
+                  <optgroup key={divName} label={`${divName} বিভাগ`}>
+                    {(districtRows.length
+                      ? districtRows.filter((r) => r.division === divName)
+                      : DIVISIONS.find((d) => d.name === divName)!.districts.map((d) => ({ ...d, stores: districtCounts[d.name] || 0 }))
+                    ).map((d: any) => (
+                      <option key={d.name} value={d.name}>{d.name} ({bn(d.stores ?? districtCounts[d.name] ?? 0)})</option>
                     ))}
                   </optgroup>
                 ))}
@@ -278,7 +283,7 @@ export default function Home() {
       {tab === "more" && (
         <More flash={flash} favStores={favStores} favProducts={favProducts}
           onToggleFav={toggleFav} onSelectStore={setSelected} onSelectProduct={setSelectedProduct}
-          pickDistrict={pickDistrict} districtCounts={districtCounts}
+          pickDistrict={pickDistrict} districtCounts={districtCounts} districtRows={districtRows}
           goAdd={() => setTab("add")} goGuest={() => setTab("map")} />
       )}
 
@@ -348,12 +353,26 @@ function StoreList({ stores, loading, onSelect, favIds, onFav }: {
   );
 }
 
-function DistrictSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function DistrictSelect({ value, onChange }: {
+  value: string; onChange: (v: string, id?: number, row?: any) => void;
+}) {
+  const [rows, setRows] = useState<any[]>([]);
+  useEffect(() => {
+    fetch("/api/districts").then((r) => r.json()).then((d) => setRows(d.districts || [])).catch(() => {});
+  }, []);
+  const divisions = rows.length
+    ? [...new Set(rows.map((r) => r.division))].map((name) => ({
+        name, districts: rows.filter((r) => r.division === name),
+      }))
+    : DIVISIONS.map((d) => ({ name: d.name, districts: d.districts.map((x) => ({ ...x, id: undefined })) }));
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      {DIVISIONS.map((div) => (
+    <select value={value} onChange={(e) => {
+      const row = rows.find((r) => r.name === e.target.value);
+      onChange(e.target.value, row?.id, row);
+    }}>
+      {divisions.map((div) => (
         <optgroup key={div.name} label={`${div.name} বিভাগ`}>
-          {div.districts.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+          {div.districts.map((d: any) => <option key={d.name} value={d.name}>{d.name}</option>)}
         </optgroup>
       ))}
     </select>
@@ -365,7 +384,7 @@ function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, 
     name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", whatsapp: "",
     facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ",
     delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false,
-    verify_path: "facebook", verify_name: "", doc_type: "nid", doc_number: "", doc_photo: "", fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0, website: "", logo_url: "", cover_url: "",
+    district_id: 0, verify_path: "facebook", verify_name: "", doc_type: "nid", doc_number: "", doc_photo: "", fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0, website: "", logo_url: "", cover_url: "",
   });
   const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
@@ -408,7 +427,7 @@ function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, 
             {CATEGORIES.map((c) => <option key={c} value={c}>{CAT_BN[c]}</option>)}
           </select></div>
         <div className="field"><label>জেলা * (৬৪ জেলা)</label>
-          <DistrictSelect value={f.district} onChange={(v) => { set("district", v); setF((p) => ({ ...p, district: v, lat: 0, lng: 0 })); }} /></div>
+          <DistrictSelect value={f.district} onChange={(v, id) => setF((p) => ({ ...p, district: v, district_id: id || 0, lat: 0, lng: 0 }))} /></div>
       </div>
 
       <div className="field"><label>এলাকা *</label>
@@ -748,7 +767,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
                         <input value={edit.name || ""} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></div>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                         <div className="field"><label>জেলা</label>
-                          <DistrictSelect value={edit.district || "ঢাকা"} onChange={(v) => setEdit({ ...edit, district: v })} /></div>
+                          <DistrictSelect value={edit.district || "ঢাকা"} onChange={(v, id) => setEdit({ ...edit, district: v, district_id: id || 0 })} /></div>
                         <div className="field"><label>ক্যাটাগরি</label>
                           <select value={edit.category || "Fashion"} onChange={(e) => setEdit({ ...edit, category: e.target.value })}>
                             {CATEGORIES.map((c) => <option key={c} value={c}>{CAT_BN[c]}</option>)}
@@ -1055,12 +1074,12 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
   );
 }
 
-function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts, goAdd, goGuest }: {
+function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts, districtRows, goAdd, goGuest }: {
   flash: (ok: boolean, t: string) => void;
   favStores: Set<number>; favProducts: Set<number>;
   onToggleFav: (type: "store" | "product", id: number) => void;
   onSelectStore: (s: Store) => void; onSelectProduct: (p: Product) => void;
-  pickDistrict: (d: string) => void; districtCounts: Record<string, number>;
+  pickDistrict: (d: string) => void; districtCounts: Record<string, number>; districtRows: any[];
   goAdd: () => void; goGuest: () => void;
 }) {
   const [section, setSection] = useState<"account" | "fav" | "orders" | "plans">("account");
@@ -1185,7 +1204,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
       )}
 
       <h2 className="section-title">৬৪ জেলা</h2>
-      <DistrictGrid counts={districtCounts} selected="" onPick={pickDistrict} />
+      <DistrictGrid counts={districtCounts} selected="" onPick={pickDistrict} rows={districtRows} />
 
       <div className="card" style={{ marginTop: 14 }}>
         <h3 style={{ marginTop: 0, fontSize: 16 }}>Admin</h3>

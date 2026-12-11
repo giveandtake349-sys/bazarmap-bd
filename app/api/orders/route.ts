@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge, customerFromToken } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge, customerFromToken, resolveDistrict } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
@@ -23,14 +23,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
   }
   const method = DELIVERY_METHODS.includes(b.delivery_method) ? b.delivery_method : "courier";
-  const district = clean(b.district, 40);
+  const districtRow = method === "pickup" ? null : await resolveDistrict(b.district_id, b.district);
+  const district = districtRow?.name_bn ?? "";
   if (method !== "pickup") {
-    if (!DISTRICTS.includes(district)) return NextResponse.json({ error: "আপনার জেলা বেছে নিন" }, { status: 400 });
+    if (!districtRow) return NextResponse.json({ error: "সঠিক জেলা বেছে নিন (64 জেলার তালিকা থেকে)" }, { status: 400 });
     if (address.length < 5) return NextResponse.json({ error: "ডেলিভারির ঠিকানা দিন" }, { status: 400 });
   }
   const p = pool();
   const { rows } = await p.query(
-    `SELECT p.*, s.whatsapp AS store_whatsapp, s.name AS store_name, s.delivery_charge AS sdc, s.district AS sdistrict, s.delivery_same, s.delivery_other, s.free_above, s.advance_required AS sadv
+    `SELECT p.*, s.whatsapp AS store_whatsapp, s.name AS store_name, s.delivery_charge AS sdc, s.district AS sdistrict, s.district_id AS sdistrict_id, s.delivery_same, s.delivery_other, s.free_above, s.advance_required AS sadv
      FROM products p JOIN stores s ON s.id=p.store_id
      WHERE p.id=$1 AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [productId]);
   const prod = rows[0];
@@ -47,12 +48,12 @@ export async function POST(req: Request) {
   const account = await customerFromToken(req);
   const orderCode = "BM-" + Math.random().toString(36).slice(2, 8).toUpperCase();
   const ins = await p.query(
-    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required,customer_id,order_code)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required,customer_id,order_code,district_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
     [prod.store_id, productId, prod.name, prod.price, qty, charge, total,
      customer, wa, address, clean(b.note, 200), buyer ? hash(buyer) : "",
      method, method === "pickup" ? prod.sdistrict : district, !!prod.sadv && method !== "pickup",
-     account?.id ?? null, orderCode]);
+     account?.id ?? null, orderCode, districtRow?.id ?? prod.sdistrict_id ?? null]);
   const order = ins.rows[0];
   const methodBn = method === "courier" ? "কুরিয়ার ডেলিভারি" : method === "own" ? "দোকানের নিজস্ব ডেলিভারি" : "দোকান থেকে পিকআপ";
   const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার ${order.order_code}\nপণ্য: ${prod.name} × ${qty}\nডেলিভারি: ${methodBn}\nমোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;

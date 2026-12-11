@@ -1,23 +1,19 @@
 import { NextResponse } from "next/server";
 import { pool, ensureDb } from "@/lib/db";
-import { DIVISIONS, ALL_DISTRICTS } from "@/lib/districts";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   await ensureDb();
   const { rows } = await pool().query(
-    `SELECT district, COUNT(*)::int AS stores,
-       COALESCE(SUM((SELECT COUNT(*) FROM products p WHERE p.store_id=s.id)),0)::int AS products
-     FROM stores s WHERE hidden=FALSE AND (verification_status='verified' OR is_demo=TRUE) GROUP BY district`);
-  const counts: Record<string, { stores: number; products: number }> = {};
-  for (const r of rows) counts[r.district] = { stores: r.stores, products: r.products };
-  const districts = ALL_DISTRICTS.map((d) => ({
-    ...d, stores: counts[d.name]?.stores ?? 0, products: counts[d.name]?.products ?? 0,
+    `SELECT d.id, d.name_bn AS name, d.name_en AS en, d.division, d.lat, d.lng,
+       COUNT(s.id) FILTER (WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE))::int AS stores,
+       COALESCE(SUM((SELECT COUNT(*) FROM products p WHERE p.store_id=s.id))
+         FILTER (WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)),0)::int AS products
+     FROM districts d LEFT JOIN stores s ON s.district_id=d.id
+     GROUP BY d.id ORDER BY d.division, d.name_bn`);
+  const divisions = [...new Set(rows.map((r: any) => r.division))].map((name) => ({
+    name, districts: rows.filter((r: any) => r.division === name).length,
   }));
-  return NextResponse.json({
-    total: districts.length,
-    divisions: DIVISIONS.map((d) => ({ name: d.name, en: d.en, districts: d.districts.length })),
-    districts,
-  });
+  return NextResponse.json({ total: rows.length, divisions, districts: rows });
 }
