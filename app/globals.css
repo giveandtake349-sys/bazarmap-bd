@@ -231,3 +231,7 @@ a{color:#007AFF;text-decoration:none}
 @keyframes sheetUp{from{transform:translateY(46px);opacity:.5}to{transform:none;opacity:1}}
 @keyframes pageIn{from{transform:translateX(26px);opacity:.5}to{transform:none;opacity:1}}
 .notice{animation:pageIn .22s ease}
+.district-menu{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:60;background:#fff;border:1px solid #E5E5EA;border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.14);max-height:240px;overflow:auto;padding:5px}
+.district-menu button{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:transparent;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;text-align:left}
+.district-menu button small{color:#8E8E93;font-weight:600}
+.district-menu button.active,.district-menu button:hover{background:#E8F3FF;color:#007AFF}

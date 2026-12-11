@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, normBdPhone, DISTRICTS } from "@/lib/db";
-import crypto from "crypto";
+import { pool, ensureDb, rateLimit, clientIp, normBdPhone, resolveDistrict, pinHash, createSession, claimDeviceData } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -14,25 +13,30 @@ export async function POST(req: Request) {
   const phone = normBdPhone(b.phone);
   const name = String(b.name ?? "").trim().slice(0, 60);
   const pin = String(b.pin ?? "");
-  const district = DISTRICTS.includes(b.district) ? b.district : "";
+  const role = b.role === "seller" ? "seller" : "customer";
   const address = String(b.address ?? "").trim().slice(0, 200);
-  if (!phone) return NextResponse.json({ error: "সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
+  if (!phone) return NextResponse.json({ error: "সঠিক WhatsApp নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
   if (name.length < 2) return NextResponse.json({ error: "আপনার নাম দিন" }, { status: 400 });
+  const districtRow = await resolveDistrict(b.district_id, b.district || "ঢাকা");
+  if (!districtRow) return NextResponse.json({ error: "সঠিক জেলা বেছে নিন (৬৪ জেলার তালিকা থেকে)" }, { status: 400 });
   if (!/^\d{4}$/.test(pin)) return NextResponse.json({ error: "৪ সংখ্যার PIN দিন" }, { status: 400 });
+  if (b.pin_confirm !== undefined && String(b.pin_confirm) !== pin) {
+    return NextResponse.json({ error: "দুইবার দেওয়া PIN মিলছে না — আবার দিন" }, { status: 400 });
+  }
+  if (!b.agreement) return NextResponse.json({ error: "শর্তে সম্মতি দিয়ে tick দিন" }, { status: 400 });
   const p = pool();
   const existing = await p.query("SELECT id FROM customers WHERE phone=$1", [phone]);
   if (existing.rows[0]) {
-    return NextResponse.json({ error: "এই নম্বরে account আছে — PIN দিয়ে login করুন" }, { status: 409 });
+    return NextResponse.json(
+      { error: "এই নম্বরে আগেই account আছে — PIN দিয়ে login করুন", code: "exists" }, { status: 409 });
   }
-  const pinHash = crypto.createHmac("sha256", process.env.ADMIN_KEY || "bazarmap")
-    .update(phone + ":" + pin).digest("hex");
   const ins = await p.query(
-    "INSERT INTO customers (phone,name,pin_hash,district,address) VALUES ($1,$2,$3,$4,$5) RETURNING id,phone,name,district,address",
-    [phone, name, pinHash, district, address]);
+    `INSERT INTO customers (phone,name,pin_hash,district,district_id,address,role)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,phone,name,district,district_id,address,role`,
+    [phone, name, pinHash(phone, pin), districtRow.name_bn, districtRow.id, address, role]);
   const customer = ins.rows[0];
-  // Link past guest orders made with this phone
   await p.query("UPDATE orders SET customer_id=$1 WHERE phone=$2 AND customer_id IS NULL", [customer.id, phone]);
-  const token = crypto.randomUUID() + "-" + crypto.randomUUID();
-  await p.query("INSERT INTO customer_sessions (token_hash,customer_id) VALUES ($1,$2)", [hash(token), customer.id]);
+  await claimDeviceData(customer.id, String(b.owner_token ?? ""));
+  const token = await createSession(customer.id);
   return NextResponse.json({ customer, token }, { status: 201 });
 }

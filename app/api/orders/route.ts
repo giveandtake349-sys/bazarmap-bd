@@ -86,12 +86,14 @@ export async function GET(req: Request) {
   await ensureDb();
   const url = new URL(req.url);
   const token = req.headers.get("x-owner-token") || "";
-  if (!token) return NextResponse.json({ orders: [] });
+  const customer = await customerFromToken(req);
+  if (!token && !customer) return NextResponse.json({ orders: [] });
   const p = pool();
   if (url.searchParams.get("seller") === "1") {
     const { rows } = await p.query(
       `SELECT o.*, s.name AS store_name FROM orders o JOIN stores s ON s.id=o.store_id
-       WHERE s.owner_hash=$1 ORDER BY o.created_at DESC LIMIT 200`, [hash(token)]);
+       WHERE ($1<>'' AND s.owner_hash=$1) OR ($2::int IS NOT NULL AND s.seller_id=$2)
+       ORDER BY o.created_at DESC LIMIT 200`, [token ? hash(token) : "", customer?.id ?? null]);
     return NextResponse.json({ orders: rows });
   }
   const { rows } = await p.query(

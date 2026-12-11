@@ -107,7 +107,7 @@ export function compressImage(file: File, maxDim = 640): Promise<string> {
   });
 }
 
-export type Customer = { id: number; phone: string; name: string; district: string; address: string };
+export type Customer = { id: number; phone: string; name: string; district: string; district_id?: number; address: string; role?: string };
 export function savedCustomer(): { customer: Customer; token: string } | null {
   try {
     const raw = localStorage.getItem("bm_customer");
@@ -135,3 +135,11 @@ export const productImages = (p: Product): string[] => {
   } catch { /* ignore */ }
   return p.image_url ? [p.image_url] : [];
 };
+
+export function authHeaders(json = false): Record<string, string> {
+  const h: Record<string, string> = { "x-owner-token": ownerToken() };
+  const c = savedCustomer();
+  if (c?.token) h["x-customer-token"] = c.token;
+  if (json) h["Content-Type"] = "application/json";
+  return h;
+}

@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, customerFromToken, claimDeviceData } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   await ensureDb();
   const token = req.headers.get("x-owner-token") || "";
-  if (!token) return NextResponse.json({ store_ids: [], product_ids: [], stores: [], products: [] });
-  const p = pool(); const h = hash(token);
-  const favs = (await p.query("SELECT item_type,item_id FROM favorites WHERE device_hash=$1", [h])).rows;
+  const customer = await customerFromToken(req);
+  if (!token && !customer) return NextResponse.json({ store_ids: [], product_ids: [], stores: [], products: [] });
+  const p = pool(); const h = token ? hash(token) : "";
+  if (customer && token) await claimDeviceData(customer.id, token);
+  const favs = (await p.query(
+    `SELECT DISTINCT item_type,item_id FROM favorites
+     WHERE ($1<>'' AND device_hash=$1) OR ($2::int IS NOT NULL AND customer_id=$2)`,
+    [h, customer?.id ?? null])).rows;
   const storeIds = favs.filter((f) => f.item_type === "store").map((f) => f.item_id);
   const productIds = favs.filter((f) => f.item_type === "product").map((f) => f.item_id);
   const stores = storeIds.length ? (await p.query(
@@ -24,7 +29,7 @@ export async function GET(req: Request) {
      WHERE p.id=ANY($1) AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [productIds])).rows : [];
   return NextResponse.json({
     store_ids: storeIds, product_ids: productIds,
-    stores: stores.map((r: any) => ({ ...r, rating: Number(r.rating), owner_hash: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined })),
+    stores: stores.map((r: any) => ({ ...r, rating: Number(r.rating), owner_hash: undefined, seller_id: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined })),
     products,
   });
 }
@@ -41,11 +46,14 @@ export async function POST(req: Request) {
   const id = parseInt(b.item_id);
   if (!type || !id) return NextResponse.json({ error: "item required" }, { status: 400 });
   const p = pool(); const h = hash(token);
+  const customer = await customerFromToken(req);
   const del = await p.query(
-    "DELETE FROM favorites WHERE device_hash=$1 AND item_type=$2 AND item_id=$3 RETURNING id", [h, type, id]);
+    `DELETE FROM favorites WHERE item_type=$2 AND item_id=$3
+       AND (device_hash=$1 OR ($4::int IS NOT NULL AND customer_id=$4)) RETURNING id`,
+    [h, type, id, customer?.id ?? null]);
   if (del.rows[0]) return NextResponse.json({ favorite: false });
   await p.query(
-    "INSERT INTO favorites (device_hash,item_type,item_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-    [h, type, id]);
+    "INSERT INTO favorites (device_hash,item_type,item_id,customer_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+    [h, type, id, customer?.id ?? null]);
   return NextResponse.json({ favorite: true });
 }

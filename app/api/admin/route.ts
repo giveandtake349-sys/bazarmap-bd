@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb } from "@/lib/db";
+import { pool, ensureDb, pinHash, normBdPhone } from "@/lib/db";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -44,6 +44,17 @@ export async function POST(req: Request) {
   if (!isAdmin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const b = await req.json().catch(() => ({}));
   const sid = parseInt(b.store_id);
+  if (b.action === "reset_pin") {
+    const phone = normBdPhone(b.phone); const pin = String(b.pin ?? "");
+    if (!phone || !/^\d{4}$/.test(pin)) {
+      return NextResponse.json({ error: "সঠিক নম্বর ও ৪ সংখ্যার নতুন PIN দিন" }, { status: 400 });
+    }
+    const r = await pool().query("UPDATE customers SET pin_hash=$1 WHERE phone=$2 RETURNING id",
+      [pinHash(phone, pin), phone]);
+    if (!r.rows[0]) return NextResponse.json({ error: "এই নম্বরে account নেই" }, { status: 404 });
+    await pool().query("DELETE FROM customer_sessions WHERE customer_id=$1", [r.rows[0].id]);
+    return NextResponse.json({ ok: true });
+  }
   if (b.action === "approve_verify") {
     // Level 1 approval: store goes live. Verified badge only if doc already verified.
     await pool().query(

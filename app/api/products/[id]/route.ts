@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, CATEGORIES, validImage } from "@/lib/db";
+import { pool, ensureDb, canManageStore, CATEGORIES, validImage } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -37,12 +37,13 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 async function ownProduct(req: Request, pid: number) {
-  const owner = req.headers.get("x-owner-token") || "";
   const { rows } = await pool().query(
-    "SELECT p.* FROM products p JOIN stores s ON s.id=p.store_id WHERE p.id=$1 AND s.owner_hash=$2",
-    [pid, owner ? hash(owner) : ""]
-  );
-  return rows[0] || null;
+    `SELECT p.*, s.owner_hash AS _owner_hash, s.seller_id AS _seller_id
+     FROM products p JOIN stores s ON s.id=p.store_id WHERE p.id=$1`, [pid]);
+  const row = rows[0];
+  if (!row) return null;
+  const ok = await canManageStore(req, { owner_hash: row._owner_hash, seller_id: row._seller_id });
+  return ok ? row : null;
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {

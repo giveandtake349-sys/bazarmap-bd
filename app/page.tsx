@@ -6,7 +6,7 @@ import ProductSheet from "@/components/ProductSheet";
 import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields } from "@/components/Widgets";
 import {
   Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
-  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, loadCart, saveCart, CartItem, calcDelivery,
+  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, loadCart, saveCart, CartItem, calcDelivery,
 } from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
@@ -57,7 +57,7 @@ export default function Home() {
   }
   async function loadFavs() {
     try {
-      const r = await fetch("/api/favorites", { headers: { "x-owner-token": ownerToken() } });
+      const r = await fetch("/api/favorites", { headers: authHeaders() });
       const d = await r.json();
       setFavStores(new Set(d.store_ids || []));
       setFavProducts(new Set(d.product_ids || []));
@@ -71,7 +71,7 @@ export default function Home() {
     try {
       await fetch("/api/favorites", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+        headers: authHeaders(true),
         body: JSON.stringify({ item_type: kind, item_id: id }),
       });
     } catch { loadFavs(); }
@@ -450,7 +450,7 @@ export default function Home() {
         </div>
       )}
 
-      {tab === "add" && <AddStore onDone={() => { load(); flash(true, "🎉 দোকান জমা হয়েছে! Verification approve হলেই map-এ live হবে। ততক্ষণে পণ্য যোগ করে রাখুন।"); setTab("mine"); }} flash={flash} />}
+      {tab === "add" && <AddStore goAccount={() => setTab("more")} onDone={() => { load(); flash(true, "🎉 দোকান জমা হয়েছে! Verification approve হলেই map-এ live হবে। ততক্ষণে পণ্য যোগ করে রাখুন।"); setTab("mine"); }} flash={flash} />}
       {tab === "mine" && <MyStores onSelect={setSelected} flash={flash} reload={load} goAdd={() => setTab("add")} />}
       {tab === "more" && (
         <More flash={flash} favStores={favStores} favProducts={favProducts}
@@ -711,29 +711,46 @@ function DistrictSelect({ value, onChange }: {
   value: string; onChange: (v: string, id?: number, row?: any) => void;
 }) {
   const [rows, setRows] = useState<any[]>([]);
+  const [text, setText] = useState(value);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     fetch("/api/districts").then((r) => r.json()).then((d) => setRows(d.districts || [])).catch(() => {});
   }, []);
-  const divisions = rows.length
-    ? [...new Set(rows.map((r) => r.division))].map((name) => ({
-        name, districts: rows.filter((r) => r.division === name),
-      }))
-    : DIVISIONS.map((d) => ({ name: d.name, districts: d.districts.map((x) => ({ ...x, id: undefined })) }));
+  useEffect(() => { setText(value); }, [value]);
+  const all = rows.length ? rows
+    : DIVISIONS.flatMap((d) => d.districts.map((x) => ({ ...x, division: d.name, id: undefined })));
+  const q = text.trim().toLowerCase();
+  const matches = (q && text !== value
+    ? all.filter((r: any) => r.name.toLowerCase().includes(q) || (r.en || "").toLowerCase().includes(q) || (r.division || "").includes(text.trim()))
+    : all).slice(0, 64);
   return (
-    <select value={value} onChange={(e) => {
-      const row = rows.find((r) => r.name === e.target.value);
-      onChange(e.target.value, row?.id, row);
-    }}>
-      {divisions.map((div) => (
-        <optgroup key={div.name} label={`${div.name} বিভাগ`}>
-          {div.districts.map((d: any) => <option key={d.name} value={d.name}>{d.name}</option>)}
-        </optgroup>
-      ))}
-    </select>
+    <div style={{ position: "relative" }}>
+      <input value={text} placeholder="জেলা খুঁজুন (৬৪ জেলা)…"
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => { setOpen(false); setText(value); }, 150)}
+        onChange={(e) => {
+          setText(e.target.value); setOpen(true);
+          const row = all.find((r: any) => r.name === e.target.value);
+          if (row) onChange(row.name, row.id, row);
+        }} />
+      {open && matches.length > 0 && (
+        <div className="district-menu">
+          {matches.map((r: any) => (
+            <button type="button" key={r.name} className={r.name === value ? "active" : ""}
+              onMouseDown={(e) => { e.preventDefault(); setText(r.name); setOpen(false); onChange(r.name, r.id, r); }}>
+              <span>{r.name}</span><small>{r.division} বিভাগ</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
-function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, t: string) => void }) {
+function AddStore({ onDone, flash, goAccount }: {
+  onDone: () => void; flash: (ok: boolean, t: string) => void; goAccount: () => void;
+}) {
+  const account = savedCustomer();
   const [f, setF] = useState({
     name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", whatsapp: "",
     facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ",
@@ -743,13 +760,23 @@ function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, 
   const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
   const center = districtInfo(f.district);
+  useEffect(() => {
+    const acc = savedCustomer();
+    if (acc) setF((p) => ({
+      ...p,
+      whatsapp: p.whatsapp || acc.customer.phone.replace(/^88/, ""),
+      bkash: p.bkash || acc.customer.phone.replace(/^88/, ""),
+      district: acc.customer.district || p.district,
+      district_id: acc.customer.district_id || p.district_id,
+    }));
+  }, []);
 
   async function submit() {
     setBusy(true);
     const payload = { ...f, lat: f.lat || center?.lat || 0, lng: f.lng || center?.lng || 0 };
     const r = await fetch("/api/stores", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      headers: authHeaders(true),
       body: JSON.stringify(payload),
     });
     const d = await r.json().catch(() => ({}));
@@ -758,6 +785,21 @@ function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, 
     else flash(false, d.error || "দোকান যোগ করা যায়নি, আবার চেষ্টা করুন।");
   }
 
+  if (!account) {
+    return (
+      <div className="pad">
+        <div className="signup-wrap" style={{ paddingTop: 30 }}>
+          <div className="signup-logo">🏪</div>
+          <h2 className="signup-title">আগে Seller account খুলুন</h2>
+          <p className="signup-sub" style={{ lineHeight: 1.65 }}>
+            দোকান আপনার account-এর সাথে যুক্ত থাকবে — নতুন phone-এ login করলেও
+            দোকান, পণ্য আর অর্ডার সব ফিরে পাবেন।
+          </p>
+          <button className="btn btn-primary" onClick={goAccount}>Seller Account খুলুন / Login</button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="pad">
       <h1 className="large-title">দোকান যোগ করুন</h1>
@@ -921,7 +963,7 @@ function ResubmitVerify({ store, flash, reload }: {
   async function submit() {
     const r = await fetch(`/api/stores/${store.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      headers: authHeaders(true),
       body: JSON.stringify(v),
     });
     const d = await r.json().catch(() => ({}));
@@ -957,7 +999,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   const [edit, setEdit] = useState<any>({});
 
   async function loadMine() {
-    const h = { "x-owner-token": ownerToken() };
+    const h = authHeaders();
     const [r, ro] = await Promise.all([
       fetch("/api/stores?mine=1", { headers: h }),
       fetch("/api/orders?seller=1", { headers: h }),
@@ -976,7 +1018,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   async function addProduct(storeId: number) {
     const r = await fetch("/api/products", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      headers: authHeaders(true),
       body: JSON.stringify({ ...prod, store_id: storeId }),
     });
     const d = await r.json().catch(() => ({}));
@@ -988,7 +1030,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   }
 
   async function productAction(p: Product, action: string) {
-    const h = { "Content-Type": "application/json", "x-owner-token": ownerToken() };
+    const h = authHeaders(true);
     if (action === "delete") {
       if (!confirm(`"${p.name}" মুছে ফেলবেন?`)) return;
       await fetch(`/api/products/${p.id}`, { method: "DELETE", headers: h });
@@ -1001,7 +1043,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   async function saveEdit(s: Store) {
     const r = await fetch(`/api/stores/${s.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      headers: authHeaders(true),
       body: JSON.stringify(edit),
     });
     const d = await r.json().catch(() => ({}));
@@ -1012,7 +1054,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   async function orderStatus(o: Order, status: string) {
     const r = await fetch(`/api/orders/${o.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      headers: authHeaders(true),
       body: JSON.stringify({ status }),
     });
     if (r.ok) { flash(true, `অর্ডার #${bn(o.id)} — ${ORDER_STATUS_BN[status]}`); loadMine(); }
@@ -1021,7 +1063,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
 
   async function deleteStore(s: Store) {
     if (!confirm(`"${s.name}" দোকানটি মুছে ফেলবেন? সব পণ্য ও অর্ডারও মুছে যাবে।`)) return;
-    const r = await fetch(`/api/stores/${s.id}`, { method: "DELETE", headers: { "x-owner-token": ownerToken() } });
+    const r = await fetch(`/api/stores/${s.id}`, { method: "DELETE", headers: authHeaders() });
     if (r.ok) { flash(true, "দোকান মুছে ফেলা হয়েছে।"); loadMine(); reload(); }
     else flash(false, "মুছতে সমস্যা হয়েছে।");
   }
@@ -1245,22 +1287,22 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   );
 }
 
-function PinBoxes({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function PinBoxes({ value, onChange, idPrefix = "pin" }: { value: string; onChange: (v: string) => void; idPrefix?: string }) {
   return (
     <div className="pin-boxes">
       {[0, 1, 2, 3].map((i) => (
-        <input key={i} id={`pin-${i}`} inputMode="numeric" type="password" maxLength={1}
+        <input key={i} id={`${idPrefix}-${i}`} inputMode="numeric" type="password" maxLength={1}
           value={value[i] || ""} aria-label={`PIN ${i + 1}`}
           onChange={(e) => {
             const d = e.target.value.replace(/[^\d]/g, "").slice(-1);
             const next = (value.slice(0, i) + d + value.slice(i + 1)).slice(0, 4);
             onChange(next);
-            if (d && i < 3) document.getElementById(`pin-${i + 1}`)?.focus();
+            if (d && i < 3) document.getElementById(`${idPrefix}-${i + 1}`)?.focus();
           }}
           onKeyDown={(e) => {
             if (e.key === "Backspace" && !value[i] && i > 0) {
               onChange(value.slice(0, i - 1));
-              document.getElementById(`pin-${i - 1}`)?.focus();
+              document.getElementById(`${idPrefix}-${i - 1}`)?.focus();
             }
           }} />
       ))}
@@ -1268,14 +1310,16 @@ function PinBoxes({ value, onChange }: { value: string; onChange: (v: string) =>
   );
 }
 
-function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
+function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
   flash: (ok: boolean, t: string) => void; onCancelOrder: (o: Order) => void;
   goAdd: () => void; goGuest: () => void; goMine?: () => void;
 }) {
   const [acc, setAcc] = useState<{ customer: Customer; token: string } | null>(null);
   const [mode, setMode] = useState<"login" | "register">("register");
   const [role, setRole] = useState<"customer" | "seller">("customer");
-  const [f, setF] = useState({ name: "", phone: "", pin: "", district: "ঢাকা", address: "" });
+  const [f, setF] = useState({ name: "", phone: "", pin: "", pin2: "", district: "ঢাকা", district_id: 0, address: "", agreement: false });
+  const [busy, setBusy] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [addresses, setAddresses] = useState<any[]>([]);
   const [newAddr, setNewAddr] = useState({ label: "বাসা", district: "ঢাকা", address: "" });
@@ -1296,19 +1340,40 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
   }, []);
 
   async function submit() {
-    const r = await fetch(`/api/customers/${mode}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (r.ok) {
-      localStorage.setItem("bm_customer", JSON.stringify(d));
-      setAcc(d); loadMe(d.token);
-      flash(true, mode === "register" ? "🎉 Account তৈরি হয়েছে!" : "স্বাগতম ফিরে আসায়!");
-      if (role === "seller") setTimeout(goAdd, 600);
-    } else flash(false, d.error || "সমস্যা হয়েছে, আবার চেষ্টা করুন।");
+    const phone = f.phone.replace(/[^\d]/g, "");
+    if (!/^(880)?01[3-9]\d{8}$/.test(phone)) { flash(false, "সঠিক WhatsApp নম্বর দিন (01XXXXXXXXX)"); return; }
+    if (mode === "register" && f.name.trim().length < 2) { flash(false, "আপনার নাম দিন"); return; }
+    if (f.pin.length !== 4) { flash(false, "৪ সংখ্যার PIN দিন"); return; }
+    if (mode === "register" && f.pin !== f.pin2) { flash(false, "দুইবার দেওয়া PIN মিলছে না — আবার দিন"); return; }
+    if (mode === "register" && !f.agreement) { flash(false, "শর্তে সম্মতি দিয়ে tick দিন"); return; }
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/customers/${mode}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...f, pin_confirm: f.pin2, role, owner_token: ownerToken() }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) {
+        localStorage.setItem("bm_customer", JSON.stringify(d));
+        setAcc(d); loadMe(d.token);
+        flash(true, mode === "register" ? "🎉 Account তৈরি হয়েছে!" : "স্বাগতম ফিরে আসায়!");
+        if (role === "seller" || d.customer?.role === "seller") {
+          setTimeout(() => (mode === "register" ? goAdd() : (goMine || goAdd)()), 600);
+        }
+      } else {
+        flash(false, d.error || "সমস্যা হয়েছে, আবার চেষ্টা করুন।");
+        if (d.code === "exists") setMode("login");
+        if (d.code === "no_account") setMode("register");
+      }
+    } catch { flash(false, "Internet সমস্যা — আবার চেষ্টা করুন।"); }
+    setBusy(false);
   }
-  function logout() {
+  async function logout() {
+    if (acc) fetch("/api/customers/logout", {
+      method: "POST", headers: { "x-customer-token": acc.token },
+    }).catch(() => {});
     localStorage.removeItem("bm_customer"); setAcc(null); setOrders([]); setAddresses([]);
+    flash(true, "Logout হয়েছে।");
   }
   async function saveProfile() {
     if (!acc) return;
@@ -1363,12 +1428,25 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
               <input placeholder="01XXXXXXXXX" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
             {mode === "register" && (
               <div className="field"><label>আপনার জেলা</label>
-                <DistrictSelect value={f.district} onChange={(v) => setF({ ...f, district: v })} /></div>
+                <DistrictSelect value={f.district} onChange={(v, id) => setF({ ...f, district: v, district_id: id || 0 })} /></div>
             )}
             <div className="field" style={{ marginBottom: 4 }}>
               <label style={{ textAlign: "center" }}>৪ সংখ্যার PIN {mode === "register" ? "তৈরি করুন" : "দিন"}</label>
               <PinBoxes value={f.pin} onChange={(v) => setF({ ...f, pin: v })} />
             </div>
+            {mode === "register" && (
+              <div className="field" style={{ marginBottom: 4 }}>
+                <label style={{ textAlign: "center" }}>আবার PIN দিন (confirm)</label>
+                <PinBoxes value={f.pin2} onChange={(v) => setF({ ...f, pin2: v })} idPrefix="pin2" />
+              </div>
+            )}
+            {mode === "register" && (
+              <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12.5, color: "#636366", margin: "10px 0 2px", cursor: "pointer" }}>
+                <input type="checkbox" checked={f.agreement} style={{ marginTop: 2, width: 17, height: 17 }}
+                  onChange={(e) => setF({ ...f, agreement: e.target.checked })} />
+                <span>আমি BazarMap BD-র শর্তে সম্মত — আসল তথ্য দিবো, প্রতারণা করলে account বন্ধ হতে পারে।</span>
+              </label>
+            )}
             {role === "seller" && mode === "register" && (
               <div className="verify-info-box">
                 🛡️ <b>Seller verification:</b> দোকান live হতে Facebook Page (৫০০+ followers)
@@ -1376,9 +1454,22 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
                 Admin approve করলেই দোকান map-এ live হবে।
               </div>
             )}
-            <button className="btn btn-primary" style={{ marginTop: 12 }} onClick={submit}>
-              {mode === "login" ? "Login করুন" : role === "seller" ? "Seller Account খুলুন" : "Account খুলুন"}
+            <button className="btn btn-primary" style={{ marginTop: 12, opacity: busy ? 0.6 : 1 }}
+              disabled={busy} onClick={submit}>
+              {busy ? "অপেক্ষা করুন…" : mode === "login" ? "Login করুন" : role === "seller" ? "Seller Account খুলুন" : "Account খুলুন"}
             </button>
+            {mode === "login" && (
+              <div style={{ textAlign: "center", marginTop: 10 }}>
+                <button className="link-btn" onClick={() => setForgot(!forgot)}>PIN ভুলে গেছেন?</button>
+                {forgot && (
+                  <p style={{ fontSize: 12.5, color: "#636366", margin: "8px 0 0", lineHeight: 1.6 }}>
+                    PIN reset করতে BazarMap BD admin-কে WhatsApp-এ আপনার নম্বরটি পাঠান —
+                    যাচাই করে admin নতুন PIN বসিয়ে দিবেন। তারপর সেই PIN দিয়ে login করে
+                    profile থেকে PIN বদলে নিন।
+                  </p>
+                )}
+              </div>
+            )}
             <div style={{ textAlign: "center", marginTop: 12, fontSize: 13.5 }}>
               {mode === "register"
                 ? <>আগে থেকে account আছে? <button className="link-btn" onClick={() => setMode("login")}>Login করুন</button></>
@@ -1394,7 +1485,10 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
                 <b style={{ fontSize: 16.5 }}>👤 {acc.customer.name}</b>
-                <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>{acc.customer.phone}</div>
+                <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
+                  {acc.customer.phone} · {acc.customer.role === "seller" ? "🏪 Seller account" : "🛍️ Customer account"}
+                  {acc.customer.district ? ` · ${acc.customer.district}` : ""}
+                </div>
               </div>
               <button className="chip" onClick={logout}>Logout</button>
             </div>
@@ -1403,11 +1497,41 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest }: {
                 onChange={(e) => setAcc({ ...acc, customer: { ...acc.customer, name: e.target.value } })} /></div>
             <div className="field"><label>জেলা</label>
               <DistrictSelect value={acc.customer.district || "ঢাকা"}
-                onChange={(v) => setAcc({ ...acc, customer: { ...acc.customer, district: v } })} /></div>
+                onChange={(v, id) => setAcc({ ...acc, customer: { ...acc.customer, district: v, district_id: id || 0 } })} /></div>
             <div className="field"><label>প্রধান ঠিকানা</label>
               <textarea rows={2} value={acc.customer.address}
                 onChange={(e) => setAcc({ ...acc, customer: { ...acc.customer, address: e.target.value } })} /></div>
             <button className="btn btn-soft" onClick={saveProfile}>Profile save করুন</button>
+            {acc.customer.role === "seller"
+              ? <button className="btn btn-primary" style={{ marginTop: 9 }} onClick={() => (goMine || goAdd)()}>
+                  🏪 Seller Dashboard — আমার দোকান ও অর্ডার</button>
+              : <button className="btn btn-primary" style={{ marginTop: 9 }} onClick={goAdd}>
+                  🏪 Seller হয়ে দোকান খুলুন</button>}
+            <div style={{ display: "flex", gap: 14, justifyContent: "center", marginTop: 13 }}>
+              <button className="link-btn" onClick={async () => {
+                const cur = prompt("বর্তমান PIN দিন:"); if (!cur) return;
+                const next = prompt("নতুন ৪ সংখ্যার PIN দিন:"); if (!next) return;
+                const r = await fetch("/api/customers/me", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json", "x-customer-token": acc.token },
+                  body: JSON.stringify({ current_pin: cur, new_pin: next }),
+                });
+                const d = await r.json().catch(() => ({}));
+                flash(r.ok, r.ok ? "✔ PIN বদল হয়েছে!" : d.error || "PIN বদলানো যায়নি।");
+              }}>PIN বদলান</button>
+              <button className="link-btn" style={{ color: "#FF3B30" }} onClick={async () => {
+                if (!confirm("Account মুছে ফেলবেন? দোকান থাকলে লুকিয়ে যাবে।")) return;
+                const pin = prompt("নিশ্চিত করতে PIN দিন:"); if (!pin) return;
+                const r = await fetch("/api/customers/me", {
+                  method: "DELETE",
+                  headers: { "Content-Type": "application/json", "x-customer-token": acc.token },
+                  body: JSON.stringify({ pin }),
+                });
+                const d = await r.json().catch(() => ({}));
+                if (r.ok) { localStorage.removeItem("bm_customer"); setAcc(null); flash(true, "Account মুছে ফেলা হয়েছে।"); }
+                else flash(false, d.error || "মুছতে সমস্যা হয়েছে।");
+              }}>Account মুছুন</button>
+            </div>
           </div>
 
           <h2 className="section-title">📍 Saved ঠিকানা</h2>
@@ -1481,12 +1605,12 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   const [admin, setAdmin] = useState<any>(null);
 
   async function loadFav() {
-    const r = await fetch("/api/favorites", { headers: { "x-owner-token": ownerToken() } });
+    const r = await fetch("/api/favorites", { headers: authHeaders() });
     const d = await r.json().catch(() => ({}));
     setFavData({ stores: d.stores || [], products: d.products || [] });
   }
   async function loadOrders() {
-    const r = await fetch("/api/orders", { headers: { "x-owner-token": ownerToken() } });
+    const r = await fetch("/api/orders", { headers: authHeaders() });
     const d = await r.json().catch(() => ({}));
     setMyOrders(d.orders || []);
   }
@@ -1495,7 +1619,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   async function cancelOrder(o: Order) {
     const r = await fetch(`/api/orders/${o.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      headers: authHeaders(true),
       body: JSON.stringify({ status: "cancelled" }),
     });
     if (r.ok) { flash(true, "অর্ডার বাতিল হয়েছে।"); loadOrders(); }
@@ -1540,7 +1664,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
         <button className={section === "plans" ? "active" : ""} onClick={() => setSection("plans")}>Seller Plan</button>
       </div>
 
-      {section === "account" && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} />}
+      {section === "account" && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} goMine={goMine} />}
 
       {section === "fav" && (
         favData.stores.length === 0 && favData.products.length === 0
@@ -1620,6 +1744,23 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
               <div className="dash-stat"><b>{bn(admin.stats.wa_clicks)}</b><span>💬 WhatsApp click</span></div>
               <div className="dash-stat"><b>{bn(admin.stats.reports)}</b><span>🚩 Report</span></div>
               <div className="dash-stat"><b>{bn(admin.stats.reviews)}</b><span>⭐ রিভিউ</span></div>
+            </div>
+            <div className="card" style={{ background: "#F2F2F7", boxShadow: "none", padding: 12, marginTop: 12 }}>
+              <b style={{ fontSize: 14 }}>🔑 Customer/Seller PIN reset</b>
+              <p style={{ fontSize: 12, color: "#636366", margin: "5px 0 9px" }}>
+                WhatsApp-এ যাচাই করে user-এর নম্বরে নতুন PIN বসান।
+              </p>
+              <button className="btn btn-soft btn-sm" onClick={async () => {
+                const phone = prompt("User-এর মোবাইল নম্বর (01XXXXXXXXX):"); if (!phone) return;
+                const pin = prompt("নতুন ৪ সংখ্যার PIN:"); if (!pin) return;
+                const r = await fetch("/api/admin", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "x-admin-key": adminKey },
+                  body: JSON.stringify({ action: "reset_pin", phone, pin }),
+                });
+                const d = await r.json().catch(() => ({}));
+                flash(r.ok, r.ok ? "✔ PIN reset হয়েছে — user-কে নতুন PIN জানান" : d.error || "Reset করা যায়নি");
+              }}>PIN reset করুন</button>
             </div>
             {admin.district_counts?.length > 0 && (
               <>

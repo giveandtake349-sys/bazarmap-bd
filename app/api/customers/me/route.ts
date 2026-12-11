@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, customerFromToken, DISTRICTS } from "@/lib/db";
+import { pool, ensureDb, customerFromToken, resolveDistrict, pinHash, normBdPhone } from "@/lib/db";
+import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,10 @@ export async function GET(req: Request) {
     [c.id, c.phone])).rows;
   const addresses = (await p.query(
     "SELECT * FROM customer_addresses WHERE customer_id=$1 ORDER BY id", [c.id])).rows;
-  return NextResponse.json({ customer: c, orders, addresses });
+  const stores = (await p.query(
+    "SELECT id,name,verification_status,hidden FROM stores WHERE seller_id=$1 ORDER BY created_at DESC",
+    [c.id])).rows;
+  return NextResponse.json({ customer: c, orders, addresses, stores });
 }
 
 export async function PATCH(req: Request) {
@@ -23,11 +27,43 @@ export async function PATCH(req: Request) {
   const c = await customerFromToken(req);
   if (!c) return NextResponse.json({ error: "login করুন" }, { status: 401 });
   const b = await req.json().catch(() => ({}));
+  const p = pool();
+  // PIN change
+  if (b.new_pin !== undefined) {
+    const cur = String(b.current_pin ?? ""); const next = String(b.new_pin ?? "");
+    if (!/^\d{4}$/.test(next)) return NextResponse.json({ error: "নতুন PIN ৪ সংখ্যার হতে হবে" }, { status: 400 });
+    const { rows } = await p.query("SELECT pin_hash,phone FROM customers WHERE id=$1", [c.id]);
+    const given = Buffer.from(pinHash(rows[0].phone, cur));
+    const stored = Buffer.from(rows[0].pin_hash || "");
+    if (given.length !== stored.length || !crypto.timingSafeEqual(given, stored)) {
+      return NextResponse.json({ error: "বর্তমান PIN ঠিক নয়" }, { status: 401 });
+    }
+    await p.query("UPDATE customers SET pin_hash=$1 WHERE id=$2", [pinHash(rows[0].phone, next), c.id]);
+    return NextResponse.json({ ok: true });
+  }
   const name = String(b.name ?? c.name).trim().slice(0, 60) || c.name;
-  const district = DISTRICTS.includes(b.district) ? b.district : c.district;
+  const districtRow = await resolveDistrict(b.district_id, b.district ?? c.district);
   const address = String(b.address ?? c.address).trim().slice(0, 200);
-  const { rows } = await pool().query(
-    "UPDATE customers SET name=$1,district=$2,address=$3 WHERE id=$4 RETURNING id,phone,name,district,address",
-    [name, district, address, c.id]);
+  const role = b.role === "seller" ? "seller" : c.role;
+  const { rows } = await p.query(
+    `UPDATE customers SET name=$1,district=$2,district_id=$3,address=$4,role=$5
+     WHERE id=$6 RETURNING id,phone,name,district,district_id,address,role`,
+    [name, districtRow?.name_bn ?? c.district, districtRow?.id ?? c.district_id, address, role, c.id]);
   return NextResponse.json({ customer: rows[0] });
+}
+
+// Delete own account (PIN confirm). Stores are detached + hidden, orders kept for sellers.
+export async function DELETE(req: Request) {
+  await ensureDb();
+  const c = await customerFromToken(req);
+  if (!c) return NextResponse.json({ error: "login করুন" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const p = pool();
+  const { rows } = await p.query("SELECT pin_hash,phone FROM customers WHERE id=$1", [c.id]);
+  if (!rows[0] || pinHash(rows[0].phone, String(b.pin ?? "")) !== rows[0].pin_hash) {
+    return NextResponse.json({ error: "PIN ঠিক নয়" }, { status: 401 });
+  }
+  await p.query("UPDATE stores SET hidden=TRUE WHERE seller_id=$1", [c.id]);
+  await p.query("DELETE FROM customers WHERE id=$1", [c.id]);
+  return NextResponse.json({ ok: true });
 }

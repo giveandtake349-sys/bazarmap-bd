@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, CATEGORIES, TYPES, DISTRICTS, validImage, validateVerification, resolveDistrict } from "@/lib/db";
+import { pool, ensureDb, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, canManageStore } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -29,15 +29,14 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     `SELECT (SELECT COUNT(*)::int FROM orders WHERE store_id=$1) orders,
      (SELECT COUNT(*)::int FROM favorites WHERE item_type='store' AND item_id=$1) favorites`, [sid])).rows[0];
   return NextResponse.json({
-    store: { ...s, rating: Number(s.rating), owner_hash: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined, order_count: stats.orders },
+    store: { ...s, rating: Number(s.rating), owner_hash: undefined, seller_id: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined, order_count: stats.orders },
     products, reviews, related, stats,
   });
 }
 
 async function ownStore(req: Request, sid: number) {
-  const owner = req.headers.get("x-owner-token") || "";
   const { rows } = await pool().query("SELECT * FROM stores WHERE id=$1", [sid]);
-  if (!rows[0] || !owner || rows[0].owner_hash !== hash(owner)) return null;
+  if (!(await canManageStore(req, rows[0]))) return null;
   return rows[0];
 }
 

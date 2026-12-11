@@ -168,6 +168,12 @@ export async function ensureDb(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
         CREATE INDEX IF NOT EXISTS idx_reviews_store ON reviews(store_id);
         CREATE INDEX IF NOT EXISTS idx_rate ON rate_events(ip_hash, action, created_at);
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'customer';
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS district_id INT REFERENCES districts(id);
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS seller_id INT REFERENCES customers(id) ON DELETE SET NULL;
+        ALTER TABLE favorites ADD COLUMN IF NOT EXISTS customer_id INT REFERENCES customers(id) ON DELETE CASCADE;
+        CREATE INDEX IF NOT EXISTS idx_stores_seller ON stores(seller_id);
+        CREATE INDEX IF NOT EXISTS idx_favorites_customer ON favorites(customer_id);
       `);
       for (const d of ALL_DISTRICTS) {
         await p.query(
@@ -180,6 +186,8 @@ export async function ensureDb(): Promise<void> {
                      WHERE s.district_id IS NULL AND d.name_bn=s.district`);
       await p.query(`UPDATE orders o SET district_id=d.id FROM districts d
                      WHERE o.district_id IS NULL AND d.name_bn=o.district`);
+      await p.query(`UPDATE customers c SET district_id=d.id FROM districts d
+                     WHERE c.district_id IS NULL AND d.name_bn=c.district`);
       const { rows } = await p.query("SELECT COUNT(*)::int AS c FROM stores");
       if (rows[0].c === 0) await seed(p);
     })().catch((e) => { global.__bmReady = undefined; throw e; });
@@ -300,7 +308,7 @@ export async function customerFromToken(req: Request) {
   const token = req.headers.get("x-customer-token") || "";
   if (!token) return null;
   const { rows } = await pool().query(
-    `SELECT c.id,c.phone,c.name,c.district,c.address FROM customer_sessions s
+    `SELECT c.id,c.phone,c.name,c.district,c.district_id,c.address,c.role FROM customer_sessions s
      JOIN customers c ON c.id=s.customer_id
      WHERE s.token_hash=$1 AND s.expires_at>now()`, [hash(token)]);
   return rows[0] || null;
@@ -324,4 +332,35 @@ export async function resolveDistrict(idRaw: any, nameRaw: any) {
   if (!name) return null;
   const { rows } = await p.query("SELECT * FROM districts WHERE name_bn=$1", [name]);
   return rows[0] || null;
+}
+
+export const pinHash = (phone: string, pin: string) =>
+  crypto.createHmac("sha256", process.env.ADMIN_KEY || "bazarmap").update(phone + ":" + pin).digest("hex");
+
+export async function createSession(customerId: number): Promise<string> {
+  const token = crypto.randomUUID() + "-" + crypto.randomUUID();
+  await pool().query("INSERT INTO customer_sessions (token_hash,customer_id) VALUES ($1,$2)", [hash(token), customerId]);
+  return token;
+}
+
+// Tie device-token data (stores created before seller accounts, favorites) to the account.
+export async function claimDeviceData(customerId: number, ownerToken: string) {
+  if (!ownerToken || ownerToken.length < 16) return;
+  const p = pool();
+  await p.query("UPDATE stores SET seller_id=$1 WHERE owner_hash=$2 AND seller_id IS NULL",
+    [customerId, hash(ownerToken)]);
+  await p.query("UPDATE favorites SET customer_id=$1 WHERE device_hash=$2 AND customer_id IS NULL",
+    [customerId, hash(ownerToken)]);
+}
+
+// A store is manageable by its seller account (any device) or legacy device token.
+export async function canManageStore(req: Request, store: any): Promise<boolean> {
+  if (!store) return false;
+  const owner = req.headers.get("x-owner-token") || "";
+  if (owner && store.owner_hash && store.owner_hash === hash(owner)) return true;
+  if (store.seller_id) {
+    const c = await customerFromToken(req);
+    if (c && c.id === store.seller_id) return true;
+  }
+  return false;
 }

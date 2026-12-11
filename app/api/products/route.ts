@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, validImage } from "@/lib/db";
+import { pool, ensureDb, rateLimit, clientIp, CATEGORIES, validImage, canManageStore } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
@@ -30,10 +30,9 @@ export async function POST(req: Request) {
   await ensureDb();
   const b = await req.json().catch(() => ({}));
   if (b.website) return NextResponse.json({ error: "spam" }, { status: 400 });
-  const owner = req.headers.get("x-owner-token") || "";
   const sid = parseInt(b.store_id);
   const { rows } = await pool().query("SELECT * FROM stores WHERE id=$1", [sid]);
-  if (!rows[0] || !owner || rows[0].owner_hash !== hash(owner)) {
+  if (!(await canManageStore(req, rows[0]))) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
   if (!(await rateLimit(clientIp(req), "create_product", 30))) {

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, ORDER_STATUSES } from "@/lib/db";
+import { pool, ensureDb, hash, ORDER_STATUSES, customerFromToken } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +15,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const p = pool();
   // Seller (store owner) can set any status; buyer can only cancel own order.
   const before = (await p.query("SELECT * FROM orders WHERE id=$1", [oid])).rows[0];
+  const customer = await customerFromToken(req);
   const seller = await p.query(
     `UPDATE orders o SET status=$1, updated_at=now() FROM stores s
-     WHERE o.id=$2 AND s.id=o.store_id AND s.owner_hash=$3 RETURNING o.*`,
-    [status, oid, token ? hash(token) : ""]);
+     WHERE o.id=$2 AND s.id=o.store_id
+       AND (($3<>'' AND s.owner_hash=$3) OR ($4::int IS NOT NULL AND s.seller_id=$4)) RETURNING o.*`,
+    [status, oid, token ? hash(token) : "", customer?.id ?? null]);
   if (seller.rows[0]) {
     if (before && before.status !== "delivered" && status === "delivered" && before.product_id) {
       await p.query("UPDATE products SET sold_count=sold_count+$1 WHERE id=$2", [before.qty, before.product_id]);
