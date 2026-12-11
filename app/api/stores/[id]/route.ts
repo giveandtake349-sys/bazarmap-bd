@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, CATEGORIES, TYPES, DISTRICTS, validImage } from "@/lib/db";
+import { pool, ensureDb, hash, CATEGORIES, TYPES, DISTRICTS, validImage, validateVerification } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +9,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const sid = parseInt(id);
   if (!sid) return NextResponse.json({ error: "not found" }, { status: 404 });
   const p = pool();
-  const { rows } = await p.query("SELECT * FROM stores WHERE id=$1 AND hidden=FALSE", [sid]);
+  const { rows } = await p.query("SELECT * FROM stores WHERE id=$1 AND hidden=FALSE AND (verification_status='verified' OR is_demo=TRUE)", [sid]);
   if (!rows[0]) return NextResponse.json({ error: "not found" }, { status: 404 });
   const s = rows[0];
   const products = (await p.query(
@@ -22,14 +22,14 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.color,s.logo_url,s.verified,s.featured,s.is_demo,s.rating,
      (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count,
      (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count
-     FROM stores s WHERE s.id<>$1 AND s.hidden=FALSE AND (s.district=$2 OR s.category=$3)
+     FROM stores s WHERE s.id<>$1 AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE) AND (s.district=$2 OR s.category=$3)
      ORDER BY (s.district=$2) DESC, s.featured DESC, s.rating DESC LIMIT 6`,
     [sid, s.district, s.category])).rows.map((r: any) => ({ ...r, rating: Number(r.rating) }));
   const stats = (await p.query(
     `SELECT (SELECT COUNT(*)::int FROM orders WHERE store_id=$1) orders,
      (SELECT COUNT(*)::int FROM favorites WHERE item_type='store' AND item_id=$1) favorites`, [sid])).rows[0];
   return NextResponse.json({
-    store: { ...s, rating: Number(s.rating), owner_hash: undefined, order_count: stats.orders },
+    store: { ...s, rating: Number(s.rating), owner_hash: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined, order_count: stats.orders },
     products, reviews, related, stats,
   });
 }
@@ -89,6 +89,18 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   if (b.advance_required !== undefined) {
     vals.push(!!b.advance_required); fields.push(`advance_required=$${vals.length}`);
+  }
+  if (b.verify_path !== undefined) {
+    const cur = (await pool().query("SELECT facebook FROM stores WHERE id=$1", [sid])).rows[0];
+    const ver = validateVerification(b, clean(b.facebook ?? cur?.facebook ?? "", 200));
+    if ("error" in ver) return NextResponse.json({ error: ver.error }, { status: 400 });
+    const pairs: [string, any][] = [
+      ["verification_status", "pending"], ["verify_path", ver.path], ["verify_name", ver.name],
+      ["doc_type", ver.docType], ["doc_last4", ver.last4], ["doc_hash", ver.docHash],
+      ["doc_photo", ver.photo], ["fb_followers", ver.followers], ["bkash", ver.bkash],
+      ["agreement", true], ["reject_reason", ""], ["trade_license", ver.tradeLicense], ["trade_photo", ver.tradePhoto],
+    ];
+    for (const [col, v] of pairs) { vals.push(v); fields.push(`${col}=$${vals.length}`); }
   }
   if (!fields.length) return NextResponse.json({ ok: true });
   vals.push(sid);

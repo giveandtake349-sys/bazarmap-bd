@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, TYPES, DISTRICTS, validImage } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, TYPES, DISTRICTS, validImage, validateVerification } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +16,9 @@ const storeOut = (r: any) => ({
   order_count: r.order_count ?? 0,
   delivery_same: r.delivery_same ?? 60, delivery_other: r.delivery_other ?? 120,
   free_above: r.free_above ?? 1000, advance_required: !!r.advance_required,
+  verification_status: r.verification_status ?? 'pending', verify_path: r.verify_path ?? '',
+  verification_level: r.verification_level ?? 0, doc_verified: !!r.doc_verified,
+  reject_reason: r.reject_reason ?? '',
 });
 
 export async function GET(req: Request) {
@@ -39,7 +42,7 @@ export async function GET(req: Request) {
      (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count,
      COALESCE((SELECT string_agg(name,' ') FROM products WHERE store_id=s.id),'') product_names,
      (SELECT COUNT(*)::int FROM orders WHERE store_id=s.id) order_count
-     FROM stores s WHERE s.hidden=FALSE ORDER BY s.featured DESC, s.rating DESC, s.created_at DESC LIMIT 500`);
+     FROM stores s WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE) ORDER BY s.featured DESC, s.rating DESC, s.created_at DESC LIMIT 500`);
   return NextResponse.json({ stores: rows.map(storeOut) });
 }
 
@@ -74,6 +77,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Facebook page link ঠিকমতো দিন" }, { status: 400 });
   }
   const wa = whatsapp.startsWith("880") ? whatsapp : "88" + whatsapp;
+  const ver = validateVerification(b, facebook);
+  if ("error" in ver) return NextResponse.json({ error: ver.error }, { status: 400 });
   const logo = String(b.logo_url ?? ""); const cover = String(b.cover_url ?? "");
   if (!validImage(logo) || !validImage(cover)) {
     return NextResponse.json({ error: "ছবি ঠিকমতো দিন (ছোট ছবি upload করুন)" }, { status: 400 });
@@ -81,15 +86,15 @@ export async function POST(req: Request) {
   const colors = ["#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE", "#FF2D55", "#30B0C7", "#5856D6"];
   const color = colors[Math.floor(Math.random() * colors.length)];
   const { rows } = await pool().query(
-    `INSERT INTO stores (name,type,category,district,area,whatsapp,facebook,description,hours,delivery_area,delivery_charge,lat,lng,color,owner_hash,logo_url,cover_url,delivery_same,delivery_other,free_above,advance_required)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+    `INSERT INTO stores (name,type,category,district,area,whatsapp,facebook,description,hours,delivery_area,delivery_charge,lat,lng,color,owner_hash,logo_url,cover_url,delivery_same,delivery_other,free_above,advance_required,verification_status,verify_path,verify_name,doc_type,doc_last4,doc_hash,doc_photo,fb_followers,bkash,agreement,trade_license,trade_photo)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,'pending',$22,$23,$24,$25,$26,$27,$28,$29,TRUE,$30,$31) RETURNING *`,
     [name, type, category, district, area, wa, facebook, clean(b.description, 500),
      clean(b.hours, 60) || "সকাল ৯টা – রাত ১০টা", clean(b.delivery_area, 80),
      Math.max(0, Math.min(1000, parseInt(b.delivery_charge) || 60)), lat, lng, color, hash(owner), logo, cover,
      Math.max(0, Math.min(1000, Number.isFinite(parseInt(b.delivery_same)) ? parseInt(b.delivery_same) : 60)),
      Math.max(0, Math.min(2000, Number.isFinite(parseInt(b.delivery_other)) ? parseInt(b.delivery_other) : 120)),
      Math.max(0, Math.min(100000, Number.isFinite(parseInt(b.free_above)) ? parseInt(b.free_above) : 1000)),
-     !!b.advance_required]
+     !!b.advance_required, ver.path, ver.name, ver.docType, ver.last4, ver.docHash, ver.photo, ver.followers, ver.bkash, ver.tradeLicense, ver.tradePhoto]
   );
   return NextResponse.json({ store: storeOut(rows[0]) }, { status: 201 });
 }

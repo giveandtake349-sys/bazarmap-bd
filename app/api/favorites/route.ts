@@ -15,16 +15,16 @@ export async function GET(req: Request) {
     `SELECT s.*, (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count,
      (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count,
      COALESCE((SELECT string_agg(name,' ') FROM products WHERE store_id=s.id),'') product_names
-     FROM stores s WHERE s.id=ANY($1) AND s.hidden=FALSE`, [storeIds])).rows : [];
+     FROM stores s WHERE s.id=ANY($1) AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [storeIds])).rows : [];
   const products = productIds.length ? (await p.query(
     `SELECT p.*, s.name AS store_name, s.district AS store_district, s.area AS store_area,
      s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
      s.is_demo AS store_is_demo
      FROM products p JOIN stores s ON s.id=p.store_id
-     WHERE p.id=ANY($1) AND s.hidden=FALSE`, [productIds])).rows : [];
+     WHERE p.id=ANY($1) AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [productIds])).rows : [];
   return NextResponse.json({
     store_ids: storeIds, product_ids: productIds,
-    stores: stores.map((r: any) => ({ ...r, rating: Number(r.rating), owner_hash: undefined })),
+    stores: stores.map((r: any) => ({ ...r, rating: Number(r.rating), owner_hash: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined })),
     products,
   });
 }

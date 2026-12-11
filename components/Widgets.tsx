@@ -159,3 +159,86 @@ export function EmptyState({ icon, title, sub, action }: {
     </div>
   );
 }
+
+export function VerificationFields({ value, onChange }: { value: any; onChange: (patch: any) => void }) {
+  const path = value.verify_path === "trade" ? "trade" : "facebook";
+  const [showDoc, setShowDoc] = useState(!!value.doc_number);
+  return (
+    <div className="card" style={{ marginBottom: 11, background: "#F9F9FB", boxShadow: "none" }}>
+      <b style={{ fontSize: 14.5 }}>🛡️ Seller Verification *</b>
+      <div style={{ fontSize: 12.5, color: "#636366", fontWeight: 600, margin: "4px 0 11px", lineHeight: 1.55 }}>
+        <b>Level 1</b> (দোকান live হতে): WhatsApp + Facebook Page (৫০০+ followers) অথবা Trade License।
+        তথ্য শুধু verification-এর জন্য, publicly দেখানো হবে না। Admin approve করলেই দোকান map-এ live হবে।
+      </div>
+      <div className="seg" style={{ marginBottom: 11 }}>
+        <button type="button" className={path === "facebook" ? "active" : ""}
+          onClick={() => onChange({ verify_path: "facebook" })}>Facebook Page ৫০০+</button>
+        <button type="button" className={path === "trade" ? "active" : ""}
+          onClick={() => onChange({ verify_path: "trade" })}>Trade License</button>
+      </div>
+      {path === "facebook" ? (
+        <>
+          <div style={{ fontSize: 12.5, color: "#636366", fontWeight: 600, marginBottom: 9, lineHeight: 1.55 }}>
+            উপরে দেওয়া Facebook Page link-টি admin manually check করবেন।
+            Page-এ কমপক্ষে <b>৫০০ followers</b> থাকতে হবে।
+          </div>
+          <div className="field"><label>Page-এর followers সংখ্যা *</label>
+            <input inputMode="numeric" placeholder="যেমন: 2500" value={value.fb_followers || ""}
+              onChange={(e) => onChange({ fb_followers: e.target.value })} /></div>
+        </>
+      ) : (
+        <>
+          <div className="field"><label>Trade License নম্বর *</label>
+            <input placeholder="যেমন: TRAD/DNCC/012345/2026" value={value.trade_license || ""}
+              onChange={(e) => onChange({ trade_license: e.target.value })} /></div>
+          <ImageField label="Trade License-এর ছবি (শুধু admin দেখবেন)" value={value.trade_photo || ""}
+            onChange={(v) => onChange({ trade_photo: v })} maxDim={900} />
+        </>
+      )}
+      <div className="field"><label>bKash / Nagad নম্বর * (payment-এর জন্য)</label>
+        <input placeholder="01XXXXXXXXX" inputMode="tel" value={value.bkash || ""}
+          onChange={(e) => onChange({ bkash: e.target.value })} /></div>
+
+      <div style={{ borderTop: ".5px solid #E5E5EA", paddingTop: 11, marginTop: 4 }}>
+        <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13.5, fontWeight: 700, cursor: "pointer", lineHeight: 1.5 }}>
+          <input type="checkbox" checked={showDoc} style={{ width: 19, height: 19, marginTop: 1, flex: "0 0 auto" }}
+            onChange={(e) => { setShowDoc(e.target.checked); if (!e.target.checked) onChange({ doc_number: "", doc_photo: "" }); }} />
+          <span>⭐ Level 2 Verified Pro হতে চাই (optional) — NID/Passport যাচাই
+            <span style={{ display: "block", fontWeight: 600, color: "#636366", fontSize: 12 }}>
+              বড় ✔ Verified badge পাবেন, Featured/Pro plan নিতে পারবেন। না দিলেও দোকান খুলতে পারবেন।
+            </span>
+          </span>
+        </label>
+        {showDoc && (
+          <div style={{ marginTop: 11 }}>
+            <div className="field"><label>ডকুমেন্ট অনুযায়ী পুরো নাম *</label>
+              <input placeholder="যেমন: MD RAHIM UDDIN" value={value.verify_name || ""}
+                onChange={(e) => onChange({ verify_name: e.target.value })} /></div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: 10 }}>
+              <div className="field"><label>ডকুমেন্ট *</label>
+                <select value={value.doc_type || "nid"} onChange={(e) => onChange({ doc_type: e.target.value })}>
+                  <option value="nid">NID</option>
+                  <option value="passport">Passport</option>
+                </select></div>
+              <div className="field"><label>ডকুমেন্ট নম্বর *</label>
+                <input placeholder={value.doc_type === "passport" ? "Passport নম্বর" : "NID নম্বর"}
+                  value={value.doc_number || ""} onChange={(e) => onChange({ doc_number: e.target.value })} /></div>
+            </div>
+            <div style={{ fontSize: 11.5, color: "#8E8E93", fontWeight: 600, marginBottom: 9 }}>
+              🔒 পুরো নম্বর কাউকে দেখানো হয় না — শুধু শেষ ৪ সংখ্যা admin দেখতে পাবেন।
+            </div>
+            <ImageField label="ডকুমেন্টের ছবি (optional, শুধু admin দেখবেন)" value={value.doc_photo || ""}
+              onChange={(v) => onChange({ doc_photo: v })} maxDim={900} />
+          </div>
+        )}
+      </div>
+
+      <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13, fontWeight: 600, cursor: "pointer", lineHeight: 1.5, marginTop: 11 }}>
+        <input type="checkbox" checked={!!value.agreement} style={{ width: 19, height: 19, marginTop: 1, flex: "0 0 auto" }}
+          onChange={(e) => onChange({ agreement: e.target.checked })} />
+        <span>আমি সম্মত: আসল পণ্য বিক্রি করবো, COD ও ডেলিভারির দায়িত্ব আমার,
+          কোনো প্রতারণা করলে আমার account/dokan বন্ধ (ban) করা হতে পারে। *</span>
+      </label>
+    </div>
+  );
+}

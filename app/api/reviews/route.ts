@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   const text = String(b.text ?? "").trim().slice(0, 300);
   if (!sid || !(rating >= 1 && rating <= 5)) return NextResponse.json({ error: "rating দিন" }, { status: 400 });
   const p = pool();
-  const { rows } = await p.query("SELECT id FROM stores WHERE id=$1 AND hidden=FALSE", [sid]);
+  const { rows } = await p.query("SELECT id FROM stores WHERE id=$1 AND hidden=FALSE AND (verification_status='verified' OR is_demo=TRUE)", [sid]);
   if (!rows[0]) return NextResponse.json({ error: "not found" }, { status: 404 });
   await p.query("INSERT INTO reviews (store_id,author,rating,text) VALUES ($1,$2,$3,$4)", [sid, author, rating, text]);
   await p.query(

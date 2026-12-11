@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Product, bn, taka, CAT_EMOJI, CAT_BN, ownerToken, calcDelivery, DIVISIONS, DELIVERY_METHOD_BN } from "@/lib/ui";
+import { Product, bn, taka, CAT_EMOJI, CAT_BN, ownerToken, calcDelivery, DIVISIONS, DELIVERY_METHOD_BN, savedCustomer } from "@/lib/ui";
 import { ProductCard, HeartBtn } from "@/components/Widgets";
 
 export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenProduct, favIds, onToggleFav, flash }: {
@@ -21,10 +21,16 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   const [method, setMethod] = useState<"courier" | "own" | "pickup">("courier");
   const [district, setDistrict] = useState(product.store_district || "ঢাকা");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ id: number; wa: string } | null>(null);
+  const [done, setDone] = useState<{ id: number; code: string; wa: string } | null>(null);
 
   useEffect(() => {
     setP(product); setDone(null); setOrdering(false); setQty(1); setMethod("courier");
+    const acc = savedCustomer();
+    if (acc) {
+      setForm((f) => ({ ...f, customer_name: acc.customer.name,
+        phone: acc.customer.phone.replace(/^88/, ""), address: acc.customer.address || f.address }));
+      if (acc.customer.district) setDistrict(acc.customer.district);
+    }
     setDistrict(product.store_district || "ঢাকা");
     fetch(`/api/products/${product.id}`).then((r) => r.json()).then((d) => {
       if (d.product) setP(d.product);
@@ -44,13 +50,14 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
     setBusy(true);
     const r = await fetch("/api/orders", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken(),
+        ...(savedCustomer() ? { "x-customer-token": savedCustomer()!.token } : {}) },
       body: JSON.stringify({ product_id: p.id, qty, delivery_method: method, district, ...form }),
     });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
     if (r.ok) {
-      setDone({ id: d.order.id, wa: d.whatsapp_url });
+      setDone({ id: d.order.id, code: d.order.order_code || "", wa: d.whatsapp_url });
       flash(true, `🎉 অর্ডার #${bn(d.order.id)} নেওয়া হয়েছে!`);
     } else flash(false, d.error || "অর্ডার করা যায়নি, আবার চেষ্টা করুন।");
   }
@@ -103,9 +110,9 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
           {done ? (
             <div className="card" style={{ textAlign: "center", marginTop: 14 }}>
               <div style={{ fontSize: 38 }}>🎉</div>
-              <b style={{ fontSize: 16.5 }}>অর্ডার #{bn(done.id)} নেওয়া হয়েছে!</b>
+              <b style={{ fontSize: 16.5 }}>অর্ডার {done.code} নেওয়া হয়েছে!</b>
               <p style={{ color: "#636366", fontSize: 13.5, margin: "6px 0 12px" }}>
-                Seller আপনার অর্ডার dashboard-এ দেখতে পাবেন। এখন WhatsApp-এ অর্ডারের বিবরণ পাঠিয়ে নিশ্চিত করুন।
+                Seller আপনার অর্ডার dashboard-এ দেখতে পাবেন। Order code <b>{done.code}</b> মনে রাখুন — code ও মোবাইল নম্বর দিয়ে যেকোনো সময় অর্ডারের অবস্থা দেখতে পারবেন। এখন WhatsApp-এ বিবরণ পাঠিয়ে নিশ্চিত করুন।
               </p>
               <a className="btn btn-wa" href={done.wa} target="_blank" rel="noreferrer">💬 WhatsApp-এ অর্ডার পাঠান</a>
               <button className="btn btn-soft" style={{ marginTop: 8 }} onClick={onClose}>বন্ধ করুন</button>

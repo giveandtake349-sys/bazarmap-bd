@@ -12,12 +12,12 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
      s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
      s.is_demo AS store_is_demo, s.category AS store_category, s.rating AS store_rating,
      s.verified AS store_verified, s.type AS store_type, s.logo_url AS store_logo_url
-     FROM products p JOIN stores s ON s.id=p.store_id WHERE p.id=$1 AND s.hidden=FALSE`, [pid]);
+     FROM products p JOIN stores s ON s.id=p.store_id WHERE p.id=$1 AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [pid]);
   const product = rows[0];
   if (!product) return NextResponse.json({ error: "not found" }, { status: 404 });
   const join = `SELECT p.*, s.name AS store_name, s.district AS store_district, s.area AS store_area,
     s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
-    s.is_demo AS store_is_demo FROM products p JOIN stores s ON s.id=p.store_id WHERE s.hidden=FALSE`;
+    s.is_demo AS store_is_demo FROM products p JOIN stores s ON s.id=p.store_id WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`;
   const sameStore = (await p.query(`${join} AND p.store_id=$1 AND p.id<>$2 ORDER BY p.id LIMIT 6`,
     [product.store_id, pid])).rows;
   const similar = (await p.query(

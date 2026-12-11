@@ -29,7 +29,7 @@ export async function GET(req: Request) {
   const districtCounts = (await p.query(
     "SELECT district, COUNT(*)::int AS stores FROM stores GROUP BY district ORDER BY stores DESC")).rows;
   const stores = (await p.query(
-    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,
+    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.facebook,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,s.verification_status,s.verify_path,s.verify_name,s.doc_type,s.doc_last4,s.doc_photo,s.fb_followers,s.bkash,s.agreement,s.reject_reason,s.verification_level,s.doc_verified,s.trade_license,s.trade_photo,
      (SELECT COUNT(*)::int FROM orders WHERE store_id=s.id) order_count,
      (SELECT COUNT(*)::int FROM reports WHERE store_id=s.id) report_count,
      (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count
@@ -42,12 +42,46 @@ export async function POST(req: Request) {
   if (!isAdmin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const b = await req.json().catch(() => ({}));
   const sid = parseInt(b.store_id);
+  if (b.action === "approve_verify") {
+    // Level 1 approval: store goes live. Verified badge only if doc already verified.
+    await pool().query(
+      `UPDATE stores SET verification_status='verified', verification_level=GREATEST(verification_level,1),
+       verified=doc_verified, hidden=FALSE, reject_reason='' WHERE id=$1`, [sid]);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "approve_doc") {
+    // Level 2 Verified Pro: NID/Passport verified.
+    await pool().query(
+      `UPDATE stores SET doc_verified=TRUE, verified=TRUE, verification_level=2,
+       verification_status='verified', hidden=FALSE WHERE id=$1 AND doc_hash<>''`, [sid]);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "delete_trade_photo") {
+    await pool().query("UPDATE stores SET trade_photo='' WHERE id=$1", [sid]);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "reject_verify") {
+    const reason = String(b.reason ?? "").trim().slice(0, 300) || "তথ্য যাচাই করা যায়নি";
+    await pool().query(
+      "UPDATE stores SET verification_status='rejected', verified=FALSE, reject_reason=$2 WHERE id=$1", [sid, reason]);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "delete_doc_photo") {
+    await pool().query("UPDATE stores SET doc_photo='' WHERE id=$1", [sid]);
+    return NextResponse.json({ ok: true });
+  }
   const p = pool();
   switch (b.action) {
     case "hide": await p.query("UPDATE stores SET hidden=TRUE WHERE id=$1", [sid]); break;
     case "approve": await p.query("UPDATE stores SET hidden=FALSE WHERE id=$1", [sid]); break;
     case "verify": await p.query("UPDATE stores SET verified=NOT verified WHERE id=$1", [sid]); break;
-    case "feature": await p.query("UPDATE stores SET featured=NOT featured WHERE id=$1", [sid]); break;
+    case "feature": {
+      const r = await p.query("SELECT doc_verified,is_demo,featured FROM stores WHERE id=$1", [sid]);
+      if (r.rows[0] && !r.rows[0].featured && !r.rows[0].doc_verified && !r.rows[0].is_demo) {
+        return NextResponse.json({ error: "Featured/Pro শুধু Level 2 Verified Pro (NID/Passport verified) দোকানের জন্য" }, { status: 400 });
+      }
+      await p.query("UPDATE stores SET featured=NOT featured WHERE id=$1", [sid]); break;
+    }
     case "delete": await p.query("DELETE FROM stores WHERE id=$1", [sid]); break;
     default: return NextResponse.json({ error: "unknown action" }, { status: 400 });
   }

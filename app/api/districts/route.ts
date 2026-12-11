@@ -9,7 +9,7 @@ export async function GET() {
   const { rows } = await pool().query(
     `SELECT district, COUNT(*)::int AS stores,
        COALESCE(SUM((SELECT COUNT(*) FROM products p WHERE p.store_id=s.id)),0)::int AS products
-     FROM stores s WHERE hidden=FALSE GROUP BY district`);
+     FROM stores s WHERE hidden=FALSE AND (verification_status='verified' OR is_demo=TRUE) GROUP BY district`);
   const counts: Record<string, { stores: number; products: number }> = {};
   for (const r of rows) counts[r.district] = { stores: r.stores, products: r.products };
   const districts = ALL_DISTRICTS.map((d) => ({

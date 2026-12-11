@@ -78,6 +78,23 @@ export async function ensureDb(): Promise<void> {
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS delivery_other INT NOT NULL DEFAULT 120;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS free_above INT NOT NULL DEFAULT 1000;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS advance_required BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'pending';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS verify_path TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS verify_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS doc_type TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS doc_last4 TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS doc_hash TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS doc_photo TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS fb_followers INT NOT NULL DEFAULT 0;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS bkash TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS agreement BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS reject_reason TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS verification_level INT NOT NULL DEFAULT 0;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS doc_verified BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS trade_license TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS trade_photo TEXT NOT NULL DEFAULT '';
+        UPDATE stores SET verification_level=2, doc_verified=TRUE WHERE is_demo=TRUE;
+        UPDATE stores SET verification_status='verified' WHERE is_demo=TRUE AND verification_status<>'verified';
         CREATE TABLE IF NOT EXISTS orders (
           id SERIAL PRIMARY KEY,
           store_id INT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
@@ -95,6 +112,23 @@ export async function ensureDb(): Promise<void> {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT NOT NULL DEFAULT 'courier';
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS district TEXT NOT NULL DEFAULT '';
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS advance_required BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id INT;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_code TEXT NOT NULL DEFAULT '';
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_code ON orders(order_code) WHERE order_code<>'';
+        CREATE TABLE IF NOT EXISTS customers (
+          id SERIAL PRIMARY KEY, phone TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '',
+          pin_hash TEXT NOT NULL, district TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS customer_sessions (
+          token_hash TEXT PRIMARY KEY, customer_id INT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + interval '90 days'
+        );
+        CREATE TABLE IF NOT EXISTS customer_addresses (
+          id SERIAL PRIMARY KEY, customer_id INT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          label TEXT NOT NULL DEFAULT 'বাসা', district TEXT NOT NULL DEFAULT '', address TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
         CREATE TABLE IF NOT EXISTS favorites (
           id SERIAL PRIMARY KEY,
           device_hash TEXT NOT NULL, item_type TEXT NOT NULL, item_id INT NOT NULL,
@@ -124,8 +158,8 @@ export async function ensureDb(): Promise<void> {
 async function seed(p: Pool) {
   for (const s of DEMO_STORES) {
     const { rows } = await p.query(
-      `INSERT INTO stores (name,type,category,district,area,whatsapp,facebook,description,hours,delivery_area,delivery_charge,lat,lng,color,verified,featured,is_demo,rating,owner_hash)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,TRUE,$17,'demo') RETURNING id`,
+      `INSERT INTO stores (name,type,category,district,area,whatsapp,facebook,description,hours,delivery_area,delivery_charge,lat,lng,color,verified,featured,is_demo,rating,owner_hash,verification_status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,TRUE,$17,'demo','verified') RETURNING id`,
       [s.name, s.type, s.category, s.district, s.area, s.whatsapp, s.facebook, s.description, s.hours, s.delivery_area, s.delivery_charge, s.lat, s.lng, s.color, s.verified, s.featured, s.rating]
     );
     const id = rows[0].id;
@@ -173,3 +207,75 @@ export function validImage(v: string): boolean {
   if (/^https:\/\//.test(v)) return v.length <= 600;
   return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 420000;
 }
+
+export type VerifyInput = {
+  verify_path?: string; verify_name?: string; doc_type?: string; doc_number?: string;
+  doc_photo?: string; fb_followers?: any; facebook?: string; bkash?: string; agreement?: any;
+  trade_license?: string; trade_photo?: string;
+};
+// Two-level verification:
+//  Level 1 (store goes live): WhatsApp + (Facebook Page 500+ followers OR trade license)
+//  Level 2 Verified Pro (optional): additionally NID/Passport verified.
+export function validateVerification(b: VerifyInput, facebookLink: string):
+  { error: string } | { path: string; name: string; docType: string; last4: string; docHash: string; photo: string; followers: number; bkash: string; tradeLicense: string; tradePhoto: string; hasDoc: boolean } {
+  const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
+  if (!b.agreement) return { error: "শর্তে সম্মতি দিতে হবে (আসল পণ্য, COD/ডেলিভারির দায়িত্ব, প্রতারণা নয়)" };
+  const bkash = clean(b.bkash, 20).replace(/[^\d]/g, "");
+  if (!/^8801[3-9]\d{8}$/.test(bkash) && !/^01[3-9]\d{8}$/.test(bkash)) {
+    return { error: "সঠিক bKash/Nagad নম্বর দিন (01XXXXXXXXX)" };
+  }
+  const bk = bkash.startsWith("880") ? bkash : "88" + bkash;
+  const path = b.verify_path === "trade" ? "trade" : b.verify_path === "facebook" ? "facebook" : "";
+  if (!path) return { error: "Level 1 verification বেছে নিন: Facebook Page (৫০০+ followers) অথবা Trade License" };
+  let followers = 0; let tradeLicense = ""; let tradePhoto = "";
+  if (path === "facebook") {
+    followers = parseInt(b.fb_followers) || 0;
+    if (!/^https:\/\/(www\.)?(facebook\.com|fb\.com)\//.test(facebookLink)) {
+      return { error: "Facebook Page-এর link দিন" };
+    }
+    if (followers < 500) return { error: "Facebook Page-এ কমপক্ষে ৫০০ followers থাকতে হবে" };
+  } else {
+    tradeLicense = clean(b.trade_license, 60);
+    tradePhoto = String(b.trade_photo ?? "");
+    if (tradeLicense.length < 4 && !tradePhoto) return { error: "Trade License নম্বর অথবা ছবি দিন" };
+    if (!validImage(tradePhoto)) return { error: "Trade License-এর ছবি ঠিকমতো দিন" };
+  }
+  // Optional Level 2 document
+  const docRaw = clean(b.doc_number, 30).replace(/[\s-]/g, "").toUpperCase();
+  const name = clean(b.verify_name, 80);
+  let docType = ""; let last4 = ""; let docHash = ""; let photo = "";
+  if (docRaw) {
+    docType = b.doc_type === "passport" ? "passport" : b.doc_type === "nid" ? "nid" : "";
+    if (name.length < 3) return { error: "ডকুমেন্ট অনুযায়ী পুরো নাম দিন" };
+    if (!docType) return { error: "ডকুমেন্টের ধরন বেছে নিন (NID / Passport)" };
+    if (docType === "nid" && !/^\d{10}$|^\d{13}$|^\d{17}$/.test(docRaw)) {
+      return { error: "সঠিক NID নম্বর দিন (১০/১৩/১৭ সংখ্যা)" };
+    }
+    if (docType === "passport" && !/^[A-Z0-9]{8,9}$/.test(docRaw)) {
+      return { error: "সঠিক Passport নম্বর দিন" };
+    }
+    photo = String(b.doc_photo ?? "");
+    if (!validImage(photo)) return { error: "ডকুমেন্টের ছবি ঠিকমতো দিন" };
+    const key = process.env.ADMIN_KEY || "bazarmap";
+    docHash = crypto.createHmac("sha256", key).update(docRaw).digest("hex");
+    last4 = docRaw.slice(-4);
+  }
+  return { path, name, docType, last4, docHash, photo, followers, bkash: bk,
+           tradeLicense, tradePhoto, hasDoc: !!docRaw };
+}
+
+export async function customerFromToken(req: Request) {
+  const token = req.headers.get("x-customer-token") || "";
+  if (!token) return null;
+  const { rows } = await pool().query(
+    `SELECT c.id,c.phone,c.name,c.district,c.address FROM customer_sessions s
+     JOIN customers c ON c.id=s.customer_id
+     WHERE s.token_hash=$1 AND s.expires_at>now()`, [hash(token)]);
+  return rows[0] || null;
+}
+export const normBdPhone = (v: any) => {
+  const d = String(v ?? "").replace(/[^\d]/g, "");
+  if (/^8801[3-9]\d{8}$/.test(d)) return d;
+  if (/^01[3-9]\d{8}$/.test(d)) return "88" + d;
+  return "";
+};

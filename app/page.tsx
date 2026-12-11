@@ -3,10 +3,10 @@ import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import ShopSheet from "@/components/ShopSheet";
 import ProductSheet from "@/components/ProductSheet";
-import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn } from "@/components/Widgets";
+import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields } from "@/components/Widgets";
 import {
   Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
-  DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN,
+  DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer,
 } from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
@@ -273,7 +273,7 @@ export default function Home() {
         </div>
       )}
 
-      {tab === "add" && <AddStore onDone={() => { load(); flash(true, "🎉 আপনার দোকান BazarMap-এ যোগ হয়েছে! এখন পণ্য যোগ করুন।"); setTab("mine"); }} flash={flash} />}
+      {tab === "add" && <AddStore onDone={() => { load(); flash(true, "🎉 দোকান জমা হয়েছে! Verification approve হলেই map-এ live হবে। ততক্ষণে পণ্য যোগ করে রাখুন।"); setTab("mine"); }} flash={flash} />}
       {tab === "mine" && <MyStores onSelect={setSelected} flash={flash} reload={load} goAdd={() => setTab("add")} />}
       {tab === "more" && (
         <More flash={flash} favStores={favStores} favProducts={favProducts}
@@ -363,7 +363,8 @@ function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, 
   const [f, setF] = useState({
     name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", whatsapp: "",
     facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ",
-    delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false, lat: 0, lng: 0, website: "", logo_url: "", cover_url: "",
+    delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false,
+    verify_path: "facebook", verify_name: "", doc_type: "nid", doc_number: "", doc_photo: "", fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0, website: "", logo_url: "", cover_url: "",
   });
   const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
@@ -430,6 +431,7 @@ function AddStore({ onDone, flash }: { onDone: () => void; flash: (ok: boolean, 
       <div className="field"><label>ডেলিভারি এলাকা</label>
         <input placeholder="সারাদেশ / ঢাকার ভিতরে" value={f.delivery_area} onChange={(e) => set("delivery_area", e.target.value)} /></div>
       <DeliverySettings value={f} onChange={(patch) => setF((p) => ({ ...p, ...patch }))} />
+      <VerificationFields value={f} onChange={(patch) => setF((p) => ({ ...p, ...patch }))} />
 
       <div className="field"><label>Map-এ click করে দোকানের জায়গায় pin বসান *</label>
         <PinPicker lat={f.lat} lng={f.lng} center={center ? { lat: center.lat, lng: center.lng } : null}
@@ -452,7 +454,7 @@ function OrderRow({ o, seller, onStatus }: { o: Order; seller?: boolean; onStatu
   };
   const [copied, setCopied] = useState(false);
   const courierSummary =
-    `কুরিয়ার বুকিং (BazarMap অর্ডার #${o.id})\nনাম: ${o.customer_name}\nমোবাইল: ${o.phone}\n` +
+    `কুরিয়ার বুকিং (BazarMap অর্ডার ${o.order_code || "#" + o.id})\nনাম: ${o.customer_name}\nমোবাইল: ${o.phone}\n` +
     `জেলা: ${o.district || ""}\nঠিকানা: ${o.address}\nপণ্য: ${o.product_name} × ${o.qty}\nCOD amount: ৳${o.total}` +
     (o.note ? `\nনোট: ${o.note}` : "");
   async function copySummary() {
@@ -462,7 +464,7 @@ function OrderRow({ o, seller, onStatus }: { o: Order; seller?: boolean; onStatu
   return (
     <div className="card" style={{ padding: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-        <b style={{ fontSize: 14 }}>অর্ডার #{bn(o.id)} · {o.product_name} × {bn(o.qty)}</b>
+        <b style={{ fontSize: 14 }}>অর্ডার {o.order_code || `#${bn(o.id)}`} · {o.product_name} × {bn(o.qty)}</b>
         <span className={`pill ${color[o.status] || "pill-gray"}`}>{ORDER_STATUS_BN[o.status] || o.status}</span>
       </div>
       <div style={{ color: "#636366", fontSize: 12.5, marginTop: 5, lineHeight: 1.55 }}>
@@ -529,6 +531,41 @@ function DeliverySettings({ value, onChange }: { value: any; onChange: (patch: a
           onChange={(e) => onChange({ advance_required: e.target.checked })} />
         ডেলিভারি চার্জ অগ্রিম নিবো (ক্রেতাকে আগেই জানানো হবে)
       </label>
+    </div>
+  );
+}
+
+function ResubmitVerify({ store, flash, reload }: {
+  store: Store; flash: (ok: boolean, t: string) => void; reload: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState<any>({
+    verify_path: store.verify_path || "facebook", verify_name: "", doc_type: "nid",
+    doc_number: "", doc_photo: "", fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false,
+    facebook: store.facebook || "",
+  });
+  async function submit() {
+    const r = await fetch(`/api/stores/${store.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-owner-token": ownerToken() },
+      body: JSON.stringify(v),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) { flash(true, "✔ Verification আবার জমা হয়েছে!"); setOpen(false); reload(); }
+    else flash(false, d.error || "জমা দেওয়া যায়নি।");
+  }
+  if (!open) return (
+    <button className="btn btn-primary btn-sm" style={{ marginTop: 9, maxWidth: 260 }} onClick={() => setOpen(true)}>
+      Verification তথ্য জমা দিন
+    </button>
+  );
+  return (
+    <div style={{ marginTop: 11 }}>
+      <div className="field"><label>Facebook Page link (Facebook path হলে)</label>
+        <input placeholder="https://facebook.com/yourpage" value={v.facebook}
+          onChange={(e) => setV({ ...v, facebook: e.target.value })} /></div>
+      <VerificationFields value={v} onChange={(patch) => setV({ ...v, ...patch })} />
+      <button className="btn btn-primary" onClick={submit}>Verification জমা দিন</button>
     </div>
   );
 }
@@ -664,6 +701,25 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
                       </div>
                     </div>
                   </div>
+                  {s.verification_status !== "verified" && (
+                    <div className={`notice ${s.verification_status === "rejected" ? "notice-err" : ""}`}
+                      style={{ margin: "11px 0 0", background: s.verification_status === "rejected" ? undefined : "#FFF3D6", color: s.verification_status === "rejected" ? undefined : "#8A6100" }}>
+                      {s.verification_status === "rejected"
+                        ? <>❌ Verification rejected{s.reject_reason ? `: ${s.reject_reason}` : ""} — তথ্য ঠিক করে আবার জমা দিন।</>
+                        : <>⏳ Verification pending — admin approve করলেই দোকান map-এ live হবে ও অর্ডার আসবে। ততক্ষণে পণ্য যোগ করে রাখুন।</>}
+                      <ResubmitVerify store={s} flash={flash} reload={() => { loadMine(); reload(); }} />
+                    </div>
+                  )}
+                  {s.verification_status === "verified" && (
+                    <div style={{ marginTop: 9 }}><span className="pill pill-green">
+                        {s.doc_verified ? "⭐ Level 2 Verified Pro — দোকান live" : "✔ Level 1 verified — দোকান live"}
+                      </span>
+                      {!s.doc_verified && (
+                        <span style={{ fontSize: 12, color: "#636366", fontWeight: 600 }}>
+                          {" "}NID/Passport যাচাই করলে Verified badge ও Featured/Pro পাবেন — Edit থেকে জমা দিন।
+                        </span>
+                      )}</div>
+                  )}
                   <div style={{ display: "flex", gap: 7, marginTop: 12, flexWrap: "wrap" }}>
                     <button className="btn btn-soft btn-sm" onClick={() => onSelect(s)}>দোকান দেখুন</button>
                     <button className="btn btn-primary btn-sm" onClick={() => {
@@ -777,6 +833,191 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
   );
 }
 
+function CustomerAccount({ flash, onCancelOrder }: {
+  flash: (ok: boolean, t: string) => void; onCancelOrder: (o: Order) => void;
+}) {
+  const [acc, setAcc] = useState<{ customer: Customer; token: string } | null>(null);
+  const [mode, setMode] = useState<"login" | "register">("register");
+  const [f, setF] = useState({ name: "", phone: "", pin: "", district: "ঢাকা", address: "" });
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [addresses, setAddresses] = useState<any[]>([]);
+  const [newAddr, setNewAddr] = useState({ label: "বাসা", district: "ঢাকা", address: "" });
+  const [track, setTrack] = useState({ order_code: "", phone: "" });
+  const [tracked, setTracked] = useState<Order | null>(null);
+
+  async function loadMe(token: string) {
+    const r = await fetch("/api/customers/me", { headers: { "x-customer-token": token } });
+    if (!r.ok) { localStorage.removeItem("bm_customer"); setAcc(null); return; }
+    const d = await r.json();
+    setOrders(d.orders || []); setAddresses(d.addresses || []);
+    setAcc((prev) => prev ? { ...prev, customer: d.customer } : prev);
+  }
+  useEffect(() => {
+    const saved = savedCustomer();
+    if (saved) { setAcc(saved); loadMe(saved.token); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function submit() {
+    const r = await fetch(`/api/customers/${mode}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      localStorage.setItem("bm_customer", JSON.stringify(d));
+      setAcc(d); loadMe(d.token);
+      flash(true, mode === "register" ? "🎉 Account তৈরি হয়েছে!" : "স্বাগতম ফিরে আসায়!");
+    } else flash(false, d.error || "সমস্যা হয়েছে, আবার চেষ্টা করুন।");
+  }
+  function logout() {
+    localStorage.removeItem("bm_customer"); setAcc(null); setOrders([]); setAddresses([]);
+  }
+  async function saveProfile() {
+    if (!acc) return;
+    const r = await fetch("/api/customers/me", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-customer-token": acc.token },
+      body: JSON.stringify(acc.customer),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      const next = { ...acc, customer: d.customer };
+      localStorage.setItem("bm_customer", JSON.stringify(next)); setAcc(next);
+      flash(true, "✔ Profile save হয়েছে!");
+    } else flash(false, "Save করা যায়নি।");
+  }
+  async function addAddress() {
+    if (!acc) return;
+    const r = await fetch("/api/customers/addresses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-customer-token": acc.token },
+      body: JSON.stringify(newAddr),
+    });
+    if (r.ok) { flash(true, "✔ ঠিকানা যোগ হয়েছে!"); setNewAddr({ label: "বাসা", district: "ঢাকা", address: "" }); loadMe(acc.token); }
+    else flash(false, "ঠিকানা যোগ করা যায়নি।");
+  }
+  async function trackOrder() {
+    const r = await fetch("/api/orders/track", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(track),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) setTracked(d.order);
+    else { setTracked(null); flash(false, d.error || "অর্ডার পাওয়া যায়নি।"); }
+  }
+
+  return (
+    <div>
+      {!acc ? (
+        <div className="card">
+          <b style={{ fontSize: 16 }}>👤 Customer Account (optional)</b>
+          <p style={{ color: "#636366", fontSize: 13, lineHeight: 1.55, margin: "6px 0 12px" }}>
+            Account ছাড়াই অর্ডার করা যায়। Account থাকলে অর্ডারের ইতিহাস, ঠিকানা আর পছন্দের তালিকা
+            এক জায়গায় থাকবে। শুধু মোবাইল নম্বর + ৪ সংখ্যার PIN — কোনো OTP লাগবে না।
+          </p>
+          <div className="seg" style={{ marginBottom: 12 }}>
+            <button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>নতুন account</button>
+            <button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Login</button>
+          </div>
+          {mode === "register" && (
+            <div className="field"><label>আপনার নাম *</label>
+              <input placeholder="যেমন: রহিম উদ্দিন" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+          )}
+          <div className="field"><label>মোবাইল নম্বর *</label>
+            <input placeholder="01XXXXXXXXX" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+          <div className="field"><label>৪ সংখ্যার PIN *</label>
+            <input placeholder="••••" inputMode="numeric" type="password" maxLength={4} value={f.pin}
+              onChange={(e) => setF({ ...f, pin: e.target.value.replace(/[^\d]/g, "") })} /></div>
+          {mode === "register" && (
+            <>
+              <div className="field"><label>আপনার জেলা</label>
+                <DistrictSelect value={f.district} onChange={(v) => setF({ ...f, district: v })} /></div>
+              <div className="field"><label>ঠিকানা (অর্ডারে auto বসবে)</label>
+                <textarea rows={2} placeholder="বাসা/হোল্ডিং, রোড, এলাকা" value={f.address}
+                  onChange={(e) => setF({ ...f, address: e.target.value })} /></div>
+            </>
+          )}
+          <button className="btn btn-primary" onClick={submit}>
+            {mode === "register" ? "Account তৈরি করুন" : "Login করুন"}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <b style={{ fontSize: 16.5 }}>👤 {acc.customer.name}</b>
+                <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>{acc.customer.phone}</div>
+              </div>
+              <button className="chip" onClick={logout}>Logout</button>
+            </div>
+            <div className="field" style={{ marginTop: 12 }}><label>নাম</label>
+              <input value={acc.customer.name}
+                onChange={(e) => setAcc({ ...acc, customer: { ...acc.customer, name: e.target.value } })} /></div>
+            <div className="field"><label>জেলা</label>
+              <DistrictSelect value={acc.customer.district || "ঢাকা"}
+                onChange={(v) => setAcc({ ...acc, customer: { ...acc.customer, district: v } })} /></div>
+            <div className="field"><label>প্রধান ঠিকানা</label>
+              <textarea rows={2} value={acc.customer.address}
+                onChange={(e) => setAcc({ ...acc, customer: { ...acc.customer, address: e.target.value } })} /></div>
+            <button className="btn btn-soft" onClick={saveProfile}>Profile save করুন</button>
+          </div>
+
+          <h2 className="section-title">📍 Saved ঠিকানা</h2>
+          {addresses.map((a) => (
+            <div key={a.id} className="card" style={{ padding: 12, marginBottom: 8, display: "flex", gap: 8, alignItems: "center" }}>
+              <div style={{ flex: 1 }}>
+                <b style={{ fontSize: 13.5 }}>{a.label}</b>
+                <div style={{ color: "#636366", fontSize: 12.5 }}>{a.address} · {a.district}</div>
+              </div>
+              <button className="chip" style={{ color: "#FF3B30" }} onClick={async () => {
+                await fetch(`/api/customers/addresses?id=${a.id}`,
+                  { method: "DELETE", headers: { "x-customer-token": acc.token } });
+                loadMe(acc.token);
+              }}>মুছুন</button>
+            </div>
+          ))}
+          <div className="card" style={{ padding: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div className="field"><label>নাম (বাসা/অফিস)</label>
+                <input value={newAddr.label} onChange={(e) => setNewAddr({ ...newAddr, label: e.target.value })} /></div>
+              <div className="field"><label>জেলা</label>
+                <DistrictSelect value={newAddr.district} onChange={(v) => setNewAddr({ ...newAddr, district: v })} /></div>
+            </div>
+            <div className="field"><label>ঠিকানা</label>
+              <input placeholder="বাসা/হোল্ডিং, রোড, এলাকা" value={newAddr.address}
+                onChange={(e) => setNewAddr({ ...newAddr, address: e.target.value })} /></div>
+            <button className="btn btn-soft" onClick={addAddress}>＋ ঠিকানা যোগ করুন</button>
+          </div>
+
+          <h2 className="section-title">🛒 আমার অর্ডারের ইতিহাস</h2>
+          {orders.length === 0
+            ? <EmptyState icon="🛒" title="এখনো কোনো অর্ডার নেই" sub="অর্ডার করলেই এখানে status সহ দেখা যাবে।" />
+            : <div style={{ display: "grid", gap: 9 }}>
+                {orders.map((o) => <OrderRow key={o.id} o={o} onStatus={onCancelOrder} />)}
+              </div>}
+        </>
+      )}
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <b style={{ fontSize: 15.5 }}>🔎 অর্ডার tracking (account ছাড়া)</b>
+        <p style={{ color: "#636366", fontSize: 12.5, margin: "5px 0 11px" }}>
+          অর্ডারের সময় পাওয়া code (যেমন BM-ABC123) আর মোবাইল নম্বর দিন।
+        </p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div className="field"><label>Order code</label>
+            <input placeholder="BM-XXXXXX" value={track.order_code}
+              onChange={(e) => setTrack({ ...track, order_code: e.target.value.toUpperCase() })} /></div>
+          <div className="field"><label>মোবাইল নম্বর</label>
+            <input placeholder="01XXXXXXXXX" inputMode="tel" value={track.phone}
+              onChange={(e) => setTrack({ ...track, phone: e.target.value })} /></div>
+        </div>
+        <button className="btn btn-primary" onClick={trackOrder}>অর্ডারের অবস্থা দেখুন</button>
+        {tracked && <div style={{ marginTop: 12 }}><OrderRow o={tracked} /></div>}
+      </div>
+    </div>
+  );
+}
+
 function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts }: {
   flash: (ok: boolean, t: string) => void;
   favStores: Set<number>; favProducts: Set<number>;
@@ -784,7 +1025,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   onSelectStore: (s: Store) => void; onSelectProduct: (p: Product) => void;
   pickDistrict: (d: string) => void; districtCounts: Record<string, number>;
 }) {
-  const [section, setSection] = useState<"fav" | "orders" | "plans">("fav");
+  const [section, setSection] = useState<"account" | "fav" | "orders" | "plans">("account");
   const [favData, setFavData] = useState<{ stores: Store[]; products: Product[] }>({ stores: [], products: [] });
   const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [adminKey, setAdminKey] = useState("");
@@ -827,8 +1068,8 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
 
   const plans = [
     { name: "Free", price: 0, features: ["Map-এ দোকানের pin", "Shop page ও পণ্য", "অর্ডার ও WhatsApp button", "Seller dashboard ও রিভিউ"], hot: false },
-    { name: "Featured Pin", price: 299, features: ["এলাকায় সবার উপরে দোকান", "⭐ Featured badge", "বেশি ক্রেতার চোখে পড়ুন", "Free-র সব সুবিধা"], hot: true },
-    { name: "Pro Shop", price: 499, features: ["✔ Verified badge", "সবার আগে search result", "Featured Pin-এর সব সুবিধা", "Priority support"], hot: false },
+    { name: "Featured Pin", price: 299, features: ["এলাকায় সবার উপরে দোকান", "⭐ Featured badge (Level 2 Verified Pro লাগবে)", "বেশি ক্রেতার চোখে পড়ুন", "Free-র সব সুবিধা"], hot: true },
+    { name: "Pro Shop", price: 499, features: ["✔ Verified Pro badge (NID/Passport যাচাই)", "সবার আগে search result", "Featured Pin-এর সব সুবিধা", "Priority support"], hot: false },
   ];
 
   return (
@@ -837,10 +1078,13 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
       <p className="subtitle">BazarMap BD — বাংলাদেশের ৬৪ জেলার প্রতিটি দোকান, এক map-এ।</p>
 
       <div className="seg" style={{ marginBottom: 14 }}>
+        <button className={section === "account" ? "active" : ""} onClick={() => setSection("account")}>👤 Account</button>
         <button className={section === "fav" ? "active" : ""} onClick={() => setSection("fav")}>♥ পছন্দের</button>
         <button className={section === "orders" ? "active" : ""} onClick={() => setSection("orders")}>🛒 আমার অর্ডার</button>
         <button className={section === "plans" ? "active" : ""} onClick={() => setSection("plans")}>Seller Plan</button>
       </div>
+
+      {section === "account" && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} />}
 
       {section === "fav" && (
         favData.stores.length === 0 && favData.products.length === 0
@@ -931,13 +1175,67 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
                 </div>
               </>
             )}
+            {admin.stores.filter((s: any) => s.verification_status === "pending" && !s.is_demo).length > 0 && (
+              <>
+                <h3 style={{ fontSize: 14.5, margin: "16px 0 8px" }}>
+                  🛡️ Verification queue ({bn(admin.stores.filter((s: any) => s.verification_status === "pending" && !s.is_demo).length)}টি pending)
+                </h3>
+                <div style={{ display: "grid", gap: 10 }}>
+                  {admin.stores.filter((s: any) => s.verification_status === "pending" && !s.is_demo).map((s: any) => (
+                    <div key={s.id} className="card" style={{ background: "#FFF9E8", boxShadow: "none", padding: 12 }}>
+                      <b>{s.name}</b>
+                      <div style={{ color: "#636366", fontSize: 12.5, fontWeight: 600, lineHeight: 1.6, marginTop: 4 }}>
+                        {s.area}, {s.district} · WhatsApp {s.whatsapp} · bKash/Nagad {s.bkash || "—"}<br />
+                        {s.verify_path === "trade"
+                          ? <>📄 Trade License: {s.trade_license || "(ছবি দেওয়া)"}</>
+                          : <>📘 Facebook Page · claimed {bn(s.fb_followers)} followers</>}
+                        {s.doc_last4 && <><br />⭐ Level 2 আবেদন: {s.doc_type === "passport" ? "Passport" : "NID"} · {s.verify_name} · শেষ ৪: ****{s.doc_last4}{s.doc_verified ? " · ✔ verified" : ""}</>}
+                        {s.facebook && <><br /><a href={s.facebook} target="_blank" rel="noreferrer">{s.facebook}</a></>}
+                        <br />Agreement: {s.agreement ? "✔ সম্মত" : "✕ নাই"}
+                      </div>
+                      {s.trade_photo && (
+                        <div style={{ marginTop: 9 }}>
+                          <img src={s.trade_photo} alt="Trade License" style={{ maxWidth: "100%", borderRadius: 12 }} />
+                          <button className="chip" style={{ marginTop: 7 }} onClick={() => act(s.id, "delete_trade_photo")}>
+                            যাচাই শেষে ছবি মুছুন
+                          </button>
+                        </div>
+                      )}
+                      {s.doc_photo && (
+                        <div style={{ marginTop: 9 }}>
+                          <img src={s.doc_photo} alt="ডকুমেন্ট" style={{ maxWidth: "100%", borderRadius: 12 }} />
+                          <button className="chip" style={{ marginTop: 7 }} onClick={() => act(s.id, "delete_doc_photo")}>
+                            যাচাই শেষে ছবি মুছুন
+                          </button>
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 7, marginTop: 10 }}>
+                        <button className="btn btn-wa btn-sm" onClick={() => act(s.id, "approve_verify")}>✔ Level 1 Approve — live করুন</button>
+                        {s.doc_last4 && !s.doc_verified && (
+                          <button className="btn btn-primary btn-sm" onClick={() => act(s.id, "approve_doc")}>⭐ Level 2 Doc Approve</button>
+                        )}
+                        <button className="btn btn-danger btn-sm" onClick={() => {
+                          const reason = prompt("Reject-এর কারণ লিখুন (seller দেখতে পাবেন):", "তথ্য যাচাই করা যায়নি");
+                          if (reason !== null) {
+                            fetch("/api/admin", {
+                              method: "POST", headers: { "Content-Type": "application/json", "x-admin-key": adminKey },
+                              body: JSON.stringify({ store_id: s.id, action: "reject_verify", reason }),
+                            }).then(loadAdmin);
+                          }
+                        }}>✕ Reject</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
             <div style={{ display: "grid", gap: 10, marginTop: 14 }}>
               {admin.stores.map((s: any) => (
                 <div key={s.id} style={{ borderTop: ".5px solid #E5E5EA", paddingTop: 10 }}>
                   <b>{s.name}</b>
                   <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
                     {s.area}, {s.district} · {bn(s.product_count)} পণ্য · {bn(s.order_count)} অর্ডার · 👀 {bn(s.views)} · 💬 {bn(s.wa_clicks)} · {bn(s.report_count)} report
-                    {s.hidden ? " · লুকানো" : ""}{s.verified ? " · ✔" : ""}{s.featured ? " · ⭐" : ""}
+                    {s.hidden ? " · লুকানো" : ""}{s.verified ? " · ✔" : ""}{s.featured ? " · ⭐" : ""} · verification: {s.verification_status}
                   </div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
                     <button className="chip" onClick={() => act(s.id, s.hidden ? "approve" : "hide")}>{s.hidden ? "দেখান" : "লুকান"}</button>

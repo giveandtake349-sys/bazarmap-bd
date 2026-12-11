@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge, customerFromToken } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
   const { rows } = await p.query(
     `SELECT p.*, s.whatsapp AS store_whatsapp, s.name AS store_name, s.delivery_charge AS sdc, s.district AS sdistrict, s.delivery_same, s.delivery_other, s.free_above, s.advance_required AS sadv
      FROM products p JOIN stores s ON s.id=p.store_id
-     WHERE p.id=$1 AND s.hidden=FALSE`, [productId]);
+     WHERE p.id=$1 AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [productId]);
   const prod = rows[0];
   if (!prod) return NextResponse.json({ error: "পণ্যটি পাওয়া যায়নি" }, { status: 404 });
   if (prod.stock === "out") return NextResponse.json({ error: "এই পণ্যের স্টক শেষ" }, { status: 400 });
@@ -44,15 +44,18 @@ export async function POST(req: Request) {
     method, district || prod.sdistrict, prod.price * qty);
   const total = prod.price * qty + charge;
   const wa = phone.startsWith("880") ? phone : "88" + phone;
+  const account = await customerFromToken(req);
+  const orderCode = "BM-" + Math.random().toString(36).slice(2, 8).toUpperCase();
   const ins = await p.query(
-    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required,customer_id,order_code)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
     [prod.store_id, productId, prod.name, prod.price, qty, charge, total,
      customer, wa, address, clean(b.note, 200), buyer ? hash(buyer) : "",
-     method, method === "pickup" ? prod.sdistrict : district, !!prod.sadv && method !== "pickup"]);
+     method, method === "pickup" ? prod.sdistrict : district, !!prod.sadv && method !== "pickup",
+     account?.id ?? null, orderCode]);
   const order = ins.rows[0];
   const methodBn = method === "courier" ? "কুরিয়ার ডেলিভারি" : method === "own" ? "দোকানের নিজস্ব ডেলিভারি" : "দোকান থেকে পিকআপ";
-  const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার #${order.id}\nপণ্য: ${prod.name} × ${qty}\nডেলিভারি: ${methodBn}\nমোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;
+  const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার ${order.order_code}\nপণ্য: ${prod.name} × ${qty}\nডেলিভারি: ${methodBn}\nমোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;
   return NextResponse.json({
     order: { ...order, store_name: prod.store_name },
     whatsapp_url: `https://wa.me/${prod.store_whatsapp}?text=${encodeURIComponent(msg)}`,

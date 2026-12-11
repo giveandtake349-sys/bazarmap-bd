@@ -15,7 +15,7 @@ export async function GET(req: Request) {
      s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
      s.is_demo AS store_is_demo, s.category AS store_category
      FROM products p JOIN stores s ON s.id=p.store_id
-     WHERE s.hidden=FALSE
+     WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)
        AND ($1='' OR p.category=$1 OR s.category=$1)
        AND ($2='' OR s.district=$2)
        AND ($3='' OR lower(p.name) LIKE '%'||$3||'%' OR lower(s.name) LIKE '%'||$3||'%'

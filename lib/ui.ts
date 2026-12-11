@@ -10,6 +10,8 @@ export type Store = {
   logo_url?: string; cover_url?: string; views?: number; wa_clicks?: number; call_clicks?: number;
   order_count?: number;
   delivery_same?: number; delivery_other?: number; free_above?: number; advance_required?: boolean;
+  verification_status?: string; verify_path?: string; reject_reason?: string;
+  verification_level?: number; doc_verified?: boolean;
 };
 export type Product = {
   id: number; store_id: number; name: string; price: number; old_price: number | null;
@@ -24,7 +26,7 @@ export type Order = {
   unit_price: number; qty: number; delivery_charge: number; total: number;
   customer_name: string; phone: string; address: string; note: string;
   status: string; created_at: string; store_name?: string; store_whatsapp?: string;
-  delivery_method?: string; district?: string; advance_required?: boolean;
+  delivery_method?: string; district?: string; advance_required?: boolean; order_code?: string;
 };
 
 export const bn = (n: number | string) => String(n).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
@@ -98,4 +100,12 @@ export function compressImage(file: File, maxDim = 640): Promise<string> {
     img.onerror = reject;
     img.src = url;
   });
+}
+
+export type Customer = { id: number; phone: string; name: string; district: string; address: string };
+export function savedCustomer(): { customer: Customer; token: string } | null {
+  try {
+    const raw = localStorage.getItem("bm_customer");
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
 }
