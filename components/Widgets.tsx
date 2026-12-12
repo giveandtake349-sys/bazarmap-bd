@@ -56,8 +56,6 @@ export function ProductCard({ p, onTap, fav, onFav }: {
           🚚 ডেলিভারিসহ মোট {taka(p.price + calcDelivery(
             { district: p.store_district, delivery_same: p.store_delivery_same, delivery_other: p.store_delivery_other, free_above: p.store_free_above },
             "courier", p.store_district || "", p.price))} থেকে
-          {p.damadam_enabled !== false && p.store_damadam_enabled !== false &&
-            <span className="pill pill-gold" style={{ marginLeft: 5 }}>🤝 দামাদামি হবে</span>}
         </div>
         <div style={{ margin: "6px 0 8px" }}>
           {p.stock === "in" && <span className="pill pill-green">স্টকে আছে</span>}

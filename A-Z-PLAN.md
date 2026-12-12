@@ -4,8 +4,10 @@ Live: https://bazarmap-bd.onrender.com · Stack: Next.js 15 + Neon Postgres + Le
 Design: Design 1 iOS Clean, small buttons, SOLID tab bar (no glass), Bangla-first.
 Income: subscription only (Free / Featured ৳299 / Pro ৳499), NO commission.
 Excluded by user: live-video shopping, trust score, probashi bazar. Do not build.
+REMOVED by user Dec 12, 2026: damadam (bargain offers) — all UI/API removed
+(/api/offers returns 410); legacy DB table/columns remain unused, never exposed.
 Differentiators: map shop logo+name, public price+delivery total, price comparison
-across nearby shops, damadam (bargain offers), one-tap COD order.
+across nearby shops, one-tap COD order.
 
 ## 1. Accounts / Auth
 - ONE account per person (Amazon style): phone (01/+880/Bangla digits) + 4-digit PIN.
@@ -15,7 +17,7 @@ across nearby shops, damadam (bargain offers), one-tap COD order.
   -> admin reset guidance. PIN HMAC-hashed, login rate-limited, server logout
   invalidates session, 90-day session token in localStorage.
 - Guest: browse/search/map/cart/guest checkout/order-code tracking ONLY.
-  Gated (login prompt, no data leak): orders list, favorites, follows, damadam,
+  Gated (login prompt, no data leak): orders list, favorites, follows,
   seller dashboard, add-store, profile data. APIs enforce (401/empty), not just UI.
 
 ## 2. Profile / Settings
@@ -33,7 +35,7 @@ across nearby shops, damadam (bargain offers), one-tap COD order.
 4 Verification (see §4)  5 Payment+delivery (bKash, same/other charge,
    free-above, advance flag)  6 Review + agreement -> submit -> pending screen.
 - Store bound to seller account (seller_id); any device login recovers shop,
-  products, orders, offers. Legacy device-token stores claimed on login.
+  products, orders. Legacy device-token stores claimed on login.
 
 ## 4. Verification + name-match rule
 - Level 1 (go live): WhatsApp + (FB Page 500+ followers OR trade license).
@@ -52,8 +54,8 @@ Header + district selector, AI intent search card + voice, trending chips,
 promo carousel, compact map (max 5 logo+name chips, collision avoidance),
 category row, Flash Sale countdown, today's offers, recently viewed, for-you,
 LIVE shops, followed shops/products, open-now shops, nearby shops,
-NEW: "⚖️ দাম তুলনা করে কিনুন" + "🤝 দামাদামি করে কিনুন" sections (real
-products with comparisons / damadam enabled; hide when empty).
+NEW: "⚖️ দাম তুলনা করে কিনুন" section (real products with comparisons;
+hide when empty).
 Sections hide when empty — never fake data.
 
 ## 6. Map
@@ -80,7 +82,7 @@ first, reviews+form, related shops (logo+name rows), sticky header + bottom bar.
 Gallery+thumbs, title/rating/reviews/sold/favorites, price+old price+discount,
 stock state, size/color variants, qty, delivery district selector + charge +
 estimate + COD + return + warranty + free-above, seller card (logo+name ->
-storefront), NEW price-comparison section, NEW damadam button + offer state,
+storefront), NEW price-comparison section,
 order form / one-tap confirm sheet, description/tags, reviews+form,
 same-store row + "সব পণ্য", related grid. Sticky bar: WhatsApp/Cart/Buy Now.
 Public price rule: price + delivery + total always visible; "inbox" nowhere.
@@ -96,20 +98,13 @@ Public price rule: price + delivery + total always visible; "inbox" nowhere.
   cheapest product (its page shows full comparison).
 - Demo data: similar demo products across demo shops so feature is visible.
 
-## 11. Damadam / bargain offers (NEW)
-- Product page "🤝 দামাদামি করুন" (login required; guest -> login prompt).
-  Customer: offer price (>=50% of list, < list), qty, variant, message.
-- Seller settings: shop-wide on/off, min acceptable % (default 70),
-  auto-accept % (optional, 0=off), per-product on/off + min % override.
-  Below min -> polite auto-reject; at/above auto-accept -> accepted instantly.
-- Negotiation: seller accept / counter / reject; customer accept counter /
-  counter back; max 3 rounds; 24h expiry (status computed + stored);
-  one active offer per customer per product; rate-limited.
-- Accepted -> buy at agreed price (cart item labelled "দামাদামির দাম",
-  offer_id carried; server re-validates agreed price on order, marks offer
-  ordered; stock/variant/qty preserved; COD total = agreed + delivery).
-- Surfaces: seller dashboard offer inbox + badge count; customer Account
-  "আমার দামাদামি" list with statuses + actions; toasts on every action.
+## 11. Damadam / bargain offers — REMOVED (user order, Dec 12, 2026)
+- Feature fully removed: product-page offer box/button, badges, home section,
+  seller offer inbox + settings/toggles, add-product checkbox, Account list,
+  cart agreed-price labels. /api/offers returns 410 Gone for all methods.
+- Legacy offers table + damadam columns may remain in production DB unused;
+  API responses strip those fields; existing orders are unaffected.
+- Do NOT rebuild unless user explicitly asks again.
 
 ## 12. Cart / checkout
 - Multi-product, grouped by store, per-store delivery (same/other/free-above/
@@ -128,10 +123,10 @@ Public price rule: price + delivery + total always visible; "inbox" nowhere.
 - Seller inbox with status updates + courier summary copy.
 
 ## 14. Seller dashboard
-Stats (views/WA/call/orders/new/sales), order inbox, NEW offer inbox + badge,
-shop cards (status, plan, LIVE toggle 2h, edit all fields incl. damadam
-settings, product manage: add rich product (5 images, brand, subcategory,
-variants, stock qty, weight, return, warranty, tags, SKU, damadam toggle),
+Stats (views/WA/call/orders/new/sales), order inbox,
+shop cards (status, plan, LIVE toggle 2h, edit all fields,
+product manage: add rich product (5 images, brand, subcategory,
+variants, stock qty, weight, return, warranty, tags, SKU),
 stock toggle, delete), upgrade request, verification resubmit.
 
 ## 15. Reviews / favorites / follows / reports
@@ -151,12 +146,13 @@ Level 2. OWNER_WHATSAPP placeholder in lib/ui.ts (one place) until owner number.
   district_id FK, API with store counts JOIN, server validates ids.
 - Tables: stores, products, orders, reviews, reports, customers,
   customer_sessions, customer_addresses, favorites, shop_follows, districts,
-  rate_events, store_views, offers (NEW). Relationships via FKs above;
-  stores.seller_id -> customers; offers -> product/store/customer/order.
+  rate_events, store_views. (Legacy offers table from removed damadam may
+  remain in production DB, unused.) Relationships via FKs above;
+  stores.seller_id -> customers.
 
 ## 18. Images / security / SEO / states
 - Image upload client-compressed data-URL (<=420KB) or https URL, validated.
-- Security: PIN/doc HMAC, rate limits (orders/products/offers/login), honeypot,
+- Security: PIN/doc HMAC, rate limits (orders/products/login), honeypot,
   owner/seller auth checks on every mutation, no secrets in repo, admin key
   server-side. SEO/OG site-level meta; share button (native/copy).
 - Every screen: skeleton loading, empty state with action, Bangla error toast,
@@ -167,31 +163,31 @@ GET /api/stores (?mine) · POST /api/stores · GET/PATCH/DELETE /api/stores/[id]
 POST /api/stores/[id]/track · GET/POST /api/products · GET/PATCH/DELETE
 /api/products/[id] (GET now also returns comparison) · POST/GET /api/orders
 (?seller) · PATCH /api/orders/[id] · POST /api/orders/track
-GET/POST/PATCH /api/offers (NEW) · GET /api/districts
+GET/POST/PATCH /api/offers -> 410 Gone (damadam removed) · GET /api/districts
 POST /api/customers/register|login|logout · GET/PATCH/DELETE /api/customers/me
 GET/POST/DELETE /api/customers/addresses · GET/POST /api/favorites
 GET/POST /api/follows · POST /api/reviews · POST /api/reports · /api/admin
 
 ## 20. Regression checklist (run live every pass)
 [ ] Home 200, districts=64, demo stores=10 after cleanup
-[ ] Guest: orders/favorites/follows/offers gated; cart+guest order+track OK
+[ ] Guest: orders/favorites/follows gated; cart+guest order+track OK
 [ ] Signup (default district, Bangla digits) -> logout -> login; wrong PIN
 [ ] Seller onboarding -> pending not public -> admin approve -> live;
     name mismatch blocks product+live; fix name -> approve -> live
-[ ] Seller re-login other device recovers shop/orders/offers
+[ ] Seller re-login other device recovers shop/orders
 [ ] Map chips logo+name, tap -> storefront; compact map <=5 chips
 [ ] Intent search price/district/category; voice fallback
 [ ] Product page: variants, delivery total, comparison sorted by total with
-    cheapest highlighted, damadam offer -> counter -> accept -> order at
-    agreed price; below-min auto-reject; guest damadam gated
+    cheapest highlighted; /api/offers returns 410, no damadam UI/badges/fields
 [ ] Cart multi-store checkout; one-tap buy; repeat order
 [ ] Order status flow; stock decrement/restore; sold count
 [ ] Plan upgrade request -> admin activate -> ranking; expiry downgrade
 [ ] Settings: profile/PIN/notify/policy/delete; cleanup test data
 
 ## Gaps found in this audit (fix in this pass)
-1. Price comparison + damadam: not built yet -> build per §10/§11.
-2. Product cards show price only -> add delivery/total hint + damadam badge.
+1. Price comparison: build per §10. (Damadam built then REMOVED by user
+   Dec 12, 2026 — see §11.)
+2. Product cards show price only -> add delivery/total hint.
 3. Search results have no compare grouping -> add (§7/§10).
 4. Home has no differentiator sections -> add (§5).
 5. OWNER_WHATSAPP placeholder (known, awaiting owner number — not fake-fixed).

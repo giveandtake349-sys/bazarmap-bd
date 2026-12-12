@@ -6,7 +6,7 @@ import ProductSheet from "@/components/ProductSheet";
 import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields, ShopLogo } from "@/components/Widgets";
 import {
   Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
-  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, isLiveNow, parseIntent, DAY_BN, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, OWNER_WHATSAPP, PLAN_INFO, toAsciiDigits, cleanPhoneInput, isValidBdPhone, loadCart, saveCart, CartItem, calcDelivery, Offer, OFFER_STATUS_BN,
+  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, isLiveNow, parseIntent, DAY_BN, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, OWNER_WHATSAPP, PLAN_INFO, toAsciiDigits, cleanPhoneInput, isValidBdPhone, loadCart, saveCart, CartItem, calcDelivery,
 } from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
@@ -475,26 +475,12 @@ export default function Home() {
             const comparePicks = products.filter((x) => products.some((y) =>
               y.id !== x.id && y.store_id !== x.store_id && y.category === x.category &&
               [...tokens(x)].some((t) => tokens(y).has(t) && !/^\d+$/.test(t)))).slice(0, 6);
-            const damadamPicks = products.filter((x) =>
-              x.damadam_enabled !== false && x.store_damadam_enabled !== false && x.stock !== "out").slice(0, 6);
             return (<>
               {comparePicks.length > 0 && (<>
                 <h2 className="section-title" style={{ fontSize: 17 }}>⚖️ দাম তুলনা করে কিনুন</h2>
                 <p className="subtitle" style={{ marginTop: -5 }}>একই পণ্য কাছের দোকানগুলোতে কত — ডেলিভারিসহ মোট দামে তুলনা করুন, সবচেয়ে কমটা বেছে নিন।</p>
                 <div className="h-row">
                   {comparePicks.map((x) => (
-                    <div key={x.id} style={{ flex: "0 0 44%" }}>
-                      <ProductCard p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
-                        onFav={(y) => toggleFav("product", y.id)} />
-                    </div>
-                  ))}
-                </div>
-              </>)}
-              {damadamPicks.length > 0 && (<>
-                <h2 className="section-title" style={{ fontSize: 17 }}>🤝 দামাদামি করে কিনুন</h2>
-                <p className="subtitle" style={{ marginTop: -5 }}>পছন্দের দাম প্রস্তাব করুন — দোকান মেনে নিলে সেই দামেই অর্ডার হবে। "Inbox-এ দাম" আর নয়, সব দাম সবার সামনে।</p>
-                <div className="h-row">
-                  {damadamPicks.map((x) => (
                     <div key={x.id} style={{ flex: "0 0 44%" }}>
                       <ProductCard p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
                         onFav={(y) => toggleFav("product", y.id)} />
@@ -820,7 +806,7 @@ function CartDrawer({ cart, setCart, onClose, flash, onOpenProduct }: {
         body: JSON.stringify({
           product_id: item.product_id, qty: item.qty, delivery_method: method, district,
           district_id: districtId || undefined, variant_size: item.variant_size,
-          variant_color: item.variant_color, offer_id: item.offer_id || undefined, ...form,
+          variant_color: item.variant_color, ...form,
         }),
       });
       const d = await r.json().catch(() => ({}));
@@ -877,7 +863,6 @@ function CartDrawer({ cart, setCart, onClose, flash, onOpenProduct }: {
                         <div style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>
                           {[item.variant_size, item.variant_color].filter(Boolean).join(" · ")}
                           {item.variant_size || item.variant_color ? " · " : ""}{taka(item.price)}
-                          {item.offer_id && <span className="pill pill-gold" style={{ marginLeft: 5 }}>🤝 দামাদামির দাম{item.list_price ? ` (ছিল ${taka(item.list_price)})` : ""}</span>}
                         </div>
                       </div>
                       <span className="qty-stepper" style={{ gap: 9 }}>
@@ -1423,18 +1408,15 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
   const [myProducts, setMyProducts] = useState<Record<number, Product[]>>({});
   const [prod, setProd] = useState<any>({ name: "", price: "", old_price: "", description: "", image_url: "", images: [], stock: "in", category: "", website: "", brand: "", subcategory: "", sizes: "", colors: "", stock_qty: "", weight: "", return_days: "7", warranty: "", tags: "", sku: "" });
   const [edit, setEdit] = useState<any>({});
-  const [offers, setOffers] = useState<Offer[]>([]);
-  const [counter, setCounter] = useState<Record<number, string>>({});
 
   async function loadMine() {
     const h = authHeaders();
-    const [r, ro, rf] = await Promise.all([
+    const [r, ro] = await Promise.all([
       fetch("/api/stores?mine=1", { headers: h }),
       fetch("/api/orders?seller=1", { headers: h }),
-      fetch("/api/offers?seller=1", { headers: h }),
     ]);
-    const d = await r.json(); const dor = await ro.json(); const dof = await rf.json().catch(() => ({}));
-    setMine(d.stores || []); setOrders(dor.orders || []); setOffers(dof.offers || []); setLoading(false);
+    const d = await r.json(); const dor = await ro.json();
+    setMine(d.stores || []); setOrders(dor.orders || []); setLoading(false);
   }
   useEffect(() => { if (savedCustomer()) loadMine(); else setLoading(false); }, []);
   if (!savedCustomer()) {
@@ -1494,21 +1476,6 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
     else flash(false, d.error || "Update করা যায়নি।");
   }
 
-  async function offerAction(o: Offer, action: string) {
-    const price = parseInt(toAsciiDigits(counter[o.id] || ""));
-    if (action === "counter" && !(price > 0)) { flash(false, "পাল্টা দাম লিখুন"); return; }
-    const r = await fetch("/api/offers", {
-      method: "PATCH", headers: authHeaders(true),
-      body: JSON.stringify({ id: o.id, action, price: price || undefined }),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (r.ok) {
-      flash(true, action === "accept" ? "🎉 দাম মেনে নিয়েছেন — ক্রেতা এখন এই দামে অর্ডার করতে পারবেন"
-        : action === "counter" ? "💬 পাল্টা দাম পাঠানো হয়েছে" : "দামাদামি বাদ দেওয়া হয়েছে");
-      loadMine();
-    } else flash(false, d.error || "করা যায়নি");
-  }
-
   async function orderStatus(o: Order, status: string) {
     const r = await fetch(`/api/orders/${o.id}`, {
       method: "PATCH",
@@ -1554,42 +1521,6 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
               <div className="dash-stat"><b style={{ color: totals.newOrders ? "#FF9500" : undefined }}>{bn(totals.newOrders)}</b><span>🆕 নতুন অর্ডার</span></div>
               <div className="dash-stat"><b>{taka(totals.sales)}</b><span>💰 ডেলিভারি বিক্রি</span></div>
             </div>
-
-            <h2 className="section-title">🤝 দামাদামি inbox {offers.filter((o) => o.status === "pending" && o.last_by === "customer").length > 0 &&
-              <span className="pill pill-gold">{bn(offers.filter((o) => o.status === "pending" && o.last_by === "customer").length)}টি উত্তরের অপেক্ষায়</span>}</h2>
-            {offers.length === 0
-              ? <EmptyState icon="🤝" title="এখনো কোনো দামাদামি আসেনি" sub="ক্রেতা দাম প্রস্তাব করলেই এখানে দেখা যাবে — মেনে নিন, পাল্টা দাম দিন বা বাদ দিন।" />
-              : <div style={{ display: "grid", gap: 9 }}>
-                  {offers.map((o) => (
-                    <div key={o.id} className="card" style={{ padding: 12 }}>
-                      <div style={{ display: "flex", gap: 9, alignItems: "center" }}>
-                        <div className="prod-thumb">{o.product_image ? <img src={o.product_image} alt="" /> : "🛍️"}</div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <b style={{ fontSize: 14 }}>{o.product_name}</b>
-                          <div style={{ color: "#636366", fontSize: 12.5, fontWeight: 600 }}>
-                            {o.store_name} · ক্রেতা: {o.customer_name} · {bn(o.qty)}টি
-                            {[o.variant_size, o.variant_color].filter(Boolean).length ? ` · ${[o.variant_size, o.variant_color].filter(Boolean).join(" · ")}` : ""}
-                          </div>
-                          <div style={{ fontSize: 13, fontWeight: 700, marginTop: 2 }}>
-                            দাম {taka(o.list_price)} → প্রস্তাব <span style={{ color: "#007AFF" }}>{taka(o.current_price)}</span>
-                            <span className="pill pill-gray" style={{ marginLeft: 6 }}>{OFFER_STATUS_BN[o.status] || o.status}</span>
-                          </div>
-                          {o.message && <div style={{ fontSize: 12.5, color: "#636366", marginTop: 3 }}>💬 {o.message}</div>}
-                        </div>
-                      </div>
-                      {o.status === "pending" && o.last_by === "customer" && (
-                        <div style={{ display: "flex", gap: 7, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
-                          <button className="btn btn-primary btn-sm" onClick={() => offerAction(o, "accept")}>✔ মেনে নিন {taka(o.current_price)}</button>
-                          <input inputMode="numeric" placeholder="পাল্টা দাম" value={counter[o.id] || ""}
-                            onChange={(e) => setCounter({ ...counter, [o.id]: toAsciiDigits(e.target.value).replace(/[^\d]/g, "") })}
-                            style={{ width: 105, border: "1px solid #D1D1D6", borderRadius: 10, padding: "7px 9px", fontSize: 13, fontWeight: 700 }} />
-                          <button className="btn btn-soft btn-sm" onClick={() => offerAction(o, "counter")}>💬 পাল্টা দাম</button>
-                          <button className="btn btn-danger btn-sm" style={{ width: 64, flex: "0 0 auto" }} onClick={() => offerAction(o, "reject")}>বাদ দিন</button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>}
 
             <h2 className="section-title">📥 আসা অর্ডার {totals.newOrders > 0 && <span className="pill pill-gold">{bn(totals.newOrders)}টি নতুন</span>}</h2>
             {orders.length === 0
@@ -1710,9 +1641,7 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
                           free_above: s.free_above ?? 1000, advance_required: !!s.advance_required,
                           open_time: s.open_time || "09:00", close_time: s.close_time || "22:00",
                           open_days: s.open_days || "0,1,2,3,4,5,6", announcement: s.announcement || "",
-                          logo_url: s.logo_url || "", cover_url: s.cover_url || "",
-                          damadam_enabled: s.damadam_enabled !== false, damadam_min_pct: s.damadam_min_pct ?? 70,
-                          damadam_auto_accept_pct: s.damadam_auto_accept_pct ?? 0 });
+                          logo_url: s.logo_url || "", cover_url: s.cover_url || "" });
                       }
                     }}>✏️ Edit</button>
                     <button className="btn btn-danger btn-sm" style={{ width: 58, flex: "0 0 auto" }} onClick={() => deleteStore(s)}>মুছুন</button>
@@ -1767,23 +1696,6 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
                       <div className="field"><label>ডেলিভারি চার্জ</label>
                         <input inputMode="numeric" value={edit.delivery_charge ?? ""} onChange={(e) => setEdit({ ...edit, delivery_charge: e.target.value })} /></div>
                       <DeliverySettings value={edit} onChange={(patch) => setEdit({ ...edit, ...patch })} />
-                      <div className="card" style={{ background: "#FFFBEB", boxShadow: "none", padding: 12, marginBottom: 12 }}>
-                        <label style={{ display: "flex", gap: 9, alignItems: "center", fontSize: 14, fontWeight: 800, cursor: "pointer" }}>
-                          <input type="checkbox" checked={edit.damadam_enabled !== false} style={{ width: 19, height: 19 }}
-                            onChange={(e) => setEdit({ ...edit, damadam_enabled: e.target.checked })} />
-                          🤝 দামাদামি চালু রাখুন
-                        </label>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
-                          <div className="field"><label>সর্বনিম্ন কত % পর্যন্ত ছাড়</label>
-                            <input inputMode="numeric" placeholder="70" value={edit.damadam_min_pct ?? 70}
-                              onChange={(e) => setEdit({ ...edit, damadam_min_pct: e.target.value })} />
-                            <div className="field-hint">এর কম প্রস্তাব নিজে নিজে বাদ যাবে।</div></div>
-                          <div className="field"><label>Auto-accept % (0 = বন্ধ)</label>
-                            <input inputMode="numeric" placeholder="0" value={edit.damadam_auto_accept_pct ?? 0}
-                              onChange={(e) => setEdit({ ...edit, damadam_auto_accept_pct: e.target.value })} />
-                            <div className="field-hint">এই % বা বেশি দাম বললেই নিজে মেনে নিবে।</div></div>
-                        </div>
-                      </div>
                       <button className="btn btn-primary" onClick={() => saveEdit(s)}>Save করুন</button>
                     </div>
                   )}
@@ -1807,11 +1719,6 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
                                 <option value="low">অল্প বাকি</option>
                                 <option value="out">স্টক শেষ</option>
                               </select>
-                              <button className="chip" title="দামাদামি on/off" onClick={async () => {
-                                await fetch(`/api/products/${p.id}`, { method: "PATCH", headers: authHeaders(true),
-                                  body: JSON.stringify({ damadam_enabled: p.damadam_enabled === false }) });
-                                loadProducts(p.store_id); reload();
-                              }}>{p.damadam_enabled === false ? "🤝 বন্ধ" : "🤝 চালু"}</button>
                               <button className="chip" style={{ color: "#FF3B30" }} onClick={() => productAction(p, "delete")}>মুছুন</button>
                             </div>
                           ))}
@@ -1878,11 +1785,6 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
                           <button className={prod.stock === "out" ? "active" : ""} onClick={() => setProd({ ...prod, stock: "out" })}>স্টক শেষ</button>
                         </div>
                       </div>
-                      <label style={{ display: "flex", gap: 9, alignItems: "center", fontSize: 13.5, fontWeight: 700, cursor: "pointer", marginBottom: 11 }}>
-                        <input type="checkbox" checked={prod.damadam_enabled !== false} style={{ width: 19, height: 19 }}
-                          onChange={(e) => setProd({ ...prod, damadam_enabled: e.target.checked })} />
-                        🤝 এই পণ্যে দামাদামি চলবে
-                      </label>
                       <button className="btn btn-wa" onClick={() => addProduct(s.id)}>পণ্য যোগ করুন</button>
                     </div>
                   )}
@@ -1933,48 +1835,13 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
   const [addresses, setAddresses] = useState<any[]>([]);
   const [newAddr, setNewAddr] = useState({ label: "বাসা", district: "ঢাকা", address: "" });
   const [track, setTrack] = useState({ order_code: "", phone: "" });
-  const [myOffers, setMyOffers] = useState<Offer[]>([]);
-  const [counterBack, setCounterBack] = useState<Record<number, string>>({});
-  async function loadOffers(token: string) {
-    const r = await fetch("/api/offers", { headers: { "x-customer-token": token } });
-    const d = await r.json().catch(() => ({}));
-    setMyOffers(d.offers || []);
-  }
-  async function offerAct(o: Offer, action: string) {
-    const price = parseInt(toAsciiDigits(counterBack[o.id] || ""));
-    if (action === "counter_back" && !(price > 0)) { flash(false, "নতুন দাম লিখুন"); return; }
-    const r = await fetch("/api/offers", {
-      method: "PATCH", headers: authHeaders(true),
-      body: JSON.stringify({ id: o.id, action, price: price || undefined }),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (r.ok) {
-      flash(true, action === "accept_counter" ? "🎉 দাম ঠিক হয়েছে — এখন এই দামে অর্ডার করুন"
-        : action === "counter_back" ? "💬 নতুন প্রস্তাব পাঠানো হয়েছে" : "দামাদামি বাদ দেওয়া হয়েছে");
-      if (acc) loadOffers(acc.token);
-    } else flash(false, d.error || "করা যায়নি");
-  }
-  function buyAtOffer(o: Offer) {
-    const cart = loadCart().filter((i) => i.offer_id !== o.id);
-    cart.push({
-      product_id: o.product_id, store_id: o.store_id, store_name: o.store_name,
-      store_district: o.store_district, name: o.product_name, price: o.current_price,
-      list_price: o.list_price, offer_id: o.id, image_url: o.product_image || "",
-      qty: o.qty || 1, variant_size: o.variant_size || "", variant_color: o.variant_color || "",
-      delivery_same: o.store_delivery_same ?? 60, delivery_other: o.store_delivery_other ?? 120,
-      free_above: o.store_free_above ?? 1000,
-    });
-    saveCart(cart);
-    flash(true, `🛒 দামাদামির দাম ${taka(o.current_price)}-এ Cart-এ যোগ হয়েছে — Cart থেকে অর্ডার করুন`);
-    window.scrollTo({ top: 0 });
-  }
   const [tracked, setTracked] = useState<Order | null>(null);
 
   async function loadMe(token: string) {
     const r = await fetch("/api/customers/me", { headers: { "x-customer-token": token } });
     if (!r.ok) { localStorage.removeItem("bm_customer"); setAcc(null); return; }
     const d = await r.json();
-    setOrders(d.orders || []); setAddresses(d.addresses || []); loadOffers(token);
+    setOrders(d.orders || []); setAddresses(d.addresses || []);
     setAcc((prev) => prev ? { ...prev, customer: d.customer } : prev);
   }
   useEffect(() => {
@@ -2215,50 +2082,6 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
                 onChange={(e) => setNewAddr({ ...newAddr, address: e.target.value })} /></div>
             <button className="btn btn-soft" onClick={addAddress}>＋ ঠিকানা যোগ করুন</button>
           </div>
-
-          <h2 className="section-title">🤝 আমার দামাদামি {myOffers.filter((o) => o.status === "countered" || o.status === "accepted").length > 0 &&
-            <span className="pill pill-gold">{bn(myOffers.filter((o) => o.status === "countered" || o.status === "accepted").length)}টি উত্তরের অপেক্ষায়</span>}</h2>
-          {myOffers.length === 0
-            ? <EmptyState icon="🤝" title="এখনো দামাদামি করেননি" sub="পণ্যের page থেকে 'দামাদামি করুন' চাপলেই এখানে অবস্থা দেখা যাবে।" />
-            : <div style={{ display: "grid", gap: 9 }}>
-                {myOffers.map((o) => (
-                  <div key={o.id} className="card" style={{ padding: 12 }}>
-                    <div style={{ display: "flex", gap: 9, alignItems: "center" }}>
-                      <ShopLogo name={o.store_name} logo={o.store_logo_url} color={o.store_color} size={38} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <b style={{ fontSize: 14 }}>{o.product_name}</b>
-                        <div style={{ color: "#636366", fontSize: 12.5, fontWeight: 600 }}>
-                          {o.store_name} · {o.store_area}, {o.store_district}
-                        </div>
-                        <div style={{ fontSize: 13, fontWeight: 700, marginTop: 2 }}>
-                          দাম {taka(o.list_price)} → এখন <span style={{ color: "#007AFF" }}>{taka(o.current_price)}</span>
-                          <span className="pill pill-gray" style={{ marginLeft: 6 }}>{OFFER_STATUS_BN[o.status] || o.status}</span>
-                        </div>
-                        {o.seller_message && <div style={{ fontSize: 12.5, color: "#636366", marginTop: 3 }}>🏪 {o.seller_message}</div>}
-                      </div>
-                    </div>
-                    {o.status === "accepted" && (
-                      <button className="btn btn-primary btn-sm" style={{ marginTop: 10 }} onClick={() => buyAtOffer(o)}>
-                        🛒 {taka(o.current_price)} দামে অর্ডার করুন
-                      </button>
-                    )}
-                    {o.status === "countered" && o.last_by === "seller" && (
-                      <div style={{ display: "flex", gap: 7, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
-                        <button className="btn btn-primary btn-sm" onClick={() => offerAct(o, "accept_counter")}>
-                          ✔ মেনে নিন {taka(o.current_price)}</button>
-                        <input inputMode="numeric" placeholder="আবার দাম বলুন" value={counterBack[o.id] || ""}
-                          onChange={(e) => setCounterBack({ ...counterBack, [o.id]: toAsciiDigits(e.target.value).replace(/[^\d]/g, "") })}
-                          style={{ width: 115, border: "1px solid #D1D1D6", borderRadius: 10, padding: "7px 9px", fontSize: 13, fontWeight: 700 }} />
-                        <button className="btn btn-soft btn-sm" onClick={() => offerAct(o, "counter_back")}>💬 পাঠান</button>
-                        <button className="btn btn-danger btn-sm" style={{ width: 64, flex: "0 0 auto" }} onClick={() => offerAct(o, "withdraw")}>বাদ দিন</button>
-                      </div>
-                    )}
-                    {o.status === "pending" && (
-                      <button className="btn btn-soft btn-sm" style={{ marginTop: 10 }} onClick={() => offerAct(o, "withdraw")}>দামাদামি বাদ দিন</button>
-                    )}
-                  </div>
-                ))}
-              </div>}
 
           <h2 className="section-title">🛒 আমার অর্ডারের ইতিহাস</h2>
           {orders.length === 0

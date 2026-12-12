@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, ORDER_STATUSES, customerFromToken } from "@/lib/db";
+import { pool, ensureDb, hash, ORDER_STATUSES, customerFromToken, stripDamadam } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +31,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         `UPDATE products SET stock_qty=CASE WHEN stock_qty>=0 THEN stock_qty+$1 ELSE stock_qty END,
          stock=CASE WHEN stock='out' THEN 'in' ELSE stock END WHERE id=$2`, [before.qty, before.product_id]);
     }
-    return NextResponse.json({ order: seller.rows[0] });
+    return NextResponse.json({ order: stripDamadam(seller.rows[0]) });
   }
   if (status === "cancelled") {
     const buyer = await p.query(
@@ -43,7 +43,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           `UPDATE products SET stock_qty=CASE WHEN stock_qty>=0 THEN stock_qty+$1 ELSE stock_qty END,
            stock=CASE WHEN stock='out' THEN 'in' ELSE stock END WHERE id=$2`, [before.qty, before.product_id]);
       }
-      return NextResponse.json({ order: buyer.rows[0] });
+      return NextResponse.json({ order: stripDamadam(buyer.rows[0]) });
     }
   }
   return NextResponse.json({ error: "forbidden" }, { status: 403 });

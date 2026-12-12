@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, customerFromToken, claimDeviceData, liveFields } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, customerFromToken, claimDeviceData, liveFields, stripDamadam } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     store_ids: ids,
     stores: stores.map((r: any) => ({
-      ...r, rating: Number(r.rating), ...liveFields(r),
+      ...stripDamadam(r), rating: Number(r.rating), ...liveFields(r),
       owner_hash: undefined, seller_id: undefined, doc_hash: undefined, doc_photo: undefined,
       doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined,
     })),

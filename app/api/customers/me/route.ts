@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, customerFromToken, resolveDistrict, pinHash, normBdPhone, validImage, toAsciiDigits } from "@/lib/db";
+import { pool, ensureDb, customerFromToken, resolveDistrict, pinHash, normBdPhone, validImage, toAsciiDigits, stripDamadam } from "@/lib/db";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   const stores = (await p.query(
     "SELECT id,name,verification_status,hidden FROM stores WHERE seller_id=$1 ORDER BY created_at DESC",
     [c.id])).rows;
-  return NextResponse.json({ customer: c, orders, addresses, stores });
+  return NextResponse.json({ customer: c, orders: orders.map(stripDamadam), addresses, stores });
 }
 
 export async function PATCH(req: Request) {

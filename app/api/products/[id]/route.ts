@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, canManageStore, CATEGORIES, validImage, similarityScore, deliveryCharge } from "@/lib/db";
+import { pool, ensureDb, canManageStore, CATEGORIES, validImage, similarityScore, deliveryCharge, stripDamadam } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +41,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       { district: x.store_district, delivery_same: x.store_delivery_same,
         delivery_other: x.store_delivery_other, free_above: x.store_free_above },
       "courier", custDistrict, x.price);
-    return { ...x, is_self: isSelf, delivery_to_you: charge, total_to_you: x.price + charge };
+    return { ...stripDamadam(x), is_self: isSelf, delivery_to_you: charge, total_to_you: x.price + charge };
   };
   const compared = candidates
     .map((x: any) => ({ x, score: similarityScore(product, x) }))
@@ -52,8 +52,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     ? [withTotal(product, true), ...compared].sort((a: any, b: any) => a.total_to_you - b.total_to_you)
     : [];
   return NextResponse.json({
-    product: { ...product, favorite_count: fav.c, product_rating: Number(rev.avg), product_review_count: rev.c },
-    same_store: sameStore, similar, reviews: productReviews, comparison,
+    product: { ...stripDamadam(product), favorite_count: fav.c, product_rating: Number(rev.avg), product_review_count: rev.c },
+    same_store: sameStore.map(stripDamadam), similar: similar.map(stripDamadam), reviews: productReviews, comparison,
     compare_district: custDistrict,
   });
 }
@@ -111,11 +111,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     await pool().query("UPDATE products SET images=$1, image_url=$2 WHERE id=$3",
       [JSON.stringify(imgs), imgs[0] || "", pid]);
   }
-  if (b.damadam_enabled !== undefined)
-    await pool().query("UPDATE products SET damadam_enabled=$1 WHERE id=$2", [!!b.damadam_enabled, pid]);
-  if (b.damadam_min_pct !== undefined && Number.isFinite(parseInt(b.damadam_min_pct)))
-    await pool().query("UPDATE products SET damadam_min_pct=$1 WHERE id=$2",
-      [Math.max(0, Math.min(100, parseInt(b.damadam_min_pct))), pid]);
   await pool().query("UPDATE products SET updated_at=now() WHERE id=$1", [pid]);
   return NextResponse.json({ ok: true });
 }

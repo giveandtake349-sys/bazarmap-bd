@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, customerFromToken, claimDeviceData } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, customerFromToken, claimDeviceData, stripDamadam } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -29,8 +29,8 @@ export async function GET(req: Request) {
      WHERE p.id=ANY($1) AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [productIds])).rows : [];
   return NextResponse.json({
     store_ids: storeIds, product_ids: productIds,
-    stores: stores.map((r: any) => ({ ...r, rating: Number(r.rating), owner_hash: undefined, seller_id: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined })),
-    products,
+    stores: stores.map((r: any) => ({ ...stripDamadam(r), rating: Number(r.rating), owner_hash: undefined, seller_id: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined })),
+    products: products.map(stripDamadam),
   });
 }
 

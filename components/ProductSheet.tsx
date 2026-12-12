@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import {
   Product, Review, bn, taka, CAT_EMOJI, CAT_BN, ownerToken, calcDelivery, DIVISIONS,
-  DELIVERY_METHOD_BN, savedCustomer, cleanPhoneInput, loadCart, saveCart, productImages, stars, authHeaders, toAsciiDigits,
+  DELIVERY_METHOD_BN, savedCustomer, cleanPhoneInput, loadCart, saveCart, productImages, stars,
 } from "@/lib/ui";
 import { ProductCard, HeartBtn, ShopLogo } from "@/components/Widgets";
 
@@ -36,11 +36,6 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   const [done, setDone] = useState<{ id: number; code: string; wa: string } | null>(null);
   const [rev, setRev] = useState({ author: "", rating: 5, text: "" });
   const [comparison, setComparison] = useState<Product[]>([]);
-  const [offerForm, setOfferForm] = useState(false);
-  const [offerPrice, setOfferPrice] = useState("");
-  const [offerMsg, setOfferMsg] = useState("");
-  const [offerBusy, setOfferBusy] = useState(false);
-  const [myOffer, setMyOffer] = useState<any>(null);
 
   useEffect(() => { fetch("/api/districts").then((r) => r.json()).then((d) => setDistrictRows(d.districts || [])).catch(() => {}); }, []);
 
@@ -61,14 +56,6 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
         setSameStore(d.same_store || []); setSimilar(d.similar || []); setReviews(d.reviews || []);
         setComparison(d.comparison || []);
       }).catch(() => {});
-    setMyOffer(null); setOfferForm(false); setOfferPrice(""); setOfferMsg("");
-    if (acc) {
-      fetch("/api/offers", { headers: authHeaders() }).then((r) => r.json()).then((d) => {
-        const mine = (d.offers || []).find((o: any) =>
-          o.product_id === product.id && ["pending", "countered", "accepted"].includes(o.status));
-        if (mine) setMyOffer(mine);
-      }).catch(() => {});
-    }
     document.querySelector(".product-page")?.scrollTo({ top: 0 });
   }, [product]);
 
@@ -77,27 +64,6 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
     fetch(`/api/products/${product.id}?district=${encodeURIComponent(district)}`)
       .then((r) => r.json()).then((d) => setComparison(d.comparison || [])).catch(() => {});
   }, [district, product.id]);
-
-  async function submitOffer() {
-    if (!savedCustomer()) { flash(false, "🤝 দামাদামি করতে আগে Account tab থেকে login করুন"); return; }
-    if (!variantOk()) return;
-    const price = parseInt(toAsciiDigits(offerPrice));
-    if (!(price > 0)) { flash(false, "আপনার দামটি লিখুন (টাকায়)"); return; }
-    setOfferBusy(true);
-    const r = await fetch("/api/offers", {
-      method: "POST", headers: authHeaders(true),
-      body: JSON.stringify({ product_id: p.id, offer_price: price, qty,
-        variant_size: size, variant_color: color, message: offerMsg }),
-    });
-    const d = await r.json().catch(() => ({}));
-    setOfferBusy(false);
-    if (r.ok) {
-      flash(d.offer?.status !== "rejected", d.message || "✔ দামাদামি পাঠানো হয়েছে");
-      if (d.offer && d.offer.status !== "rejected") setMyOffer(d.offer);
-      setOfferForm(false);
-    } else flash(false, d.error || "দামাদামি পাঠানো যায়নি");
-  }
-  const damadamOn = p.damadam_enabled !== false && (p as any).store_damadam_enabled !== false;
 
   const images = productImages(p);
   const sizes = String(p.sizes || "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -421,50 +387,6 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
                 একই ধরনের পণ্য অন্য দোকানে — ডেলিভারিসহ সর্বমোট দামে সাজানো। দোকানে tap করলেই সেই পণ্য খুলবে।
               </div>
             </>
-          )}
-
-          {/* Damadam */}
-          {damadamOn && p.stock !== "out" && p.stock_qty !== 0 && (
-            <div className="card" style={{ marginTop: 16, background: "#FFFBEB", boxShadow: "none", border: "1px solid #F5E2A8" }}>
-              <b style={{ fontSize: 15 }}>🤝 দামাদামি করে কিনুন</b>
-              <div style={{ fontSize: 12.5, color: "#636366", fontWeight: 600, margin: "4px 0 10px", lineHeight: 1.55 }}>
-                দাম {taka(p.price)} — আপনার দাম প্রস্তাব করুন, দোকান মেনে নিলে সেই দামেই অর্ডার হবে।
-                সর্বোচ্চ ৩ বার দাম বলা যাবে, উত্তর ২৪ ঘণ্টার মধ্যে।
-              </div>
-              {myOffer ? (
-                <div style={{ fontSize: 13.5, fontWeight: 700, lineHeight: 1.6 }}>
-                  {myOffer.status === "accepted"
-                    ? <>🎉 দোকান <b>{taka(myOffer.current_price)}</b> দাম মেনে নিয়েছে!
-                        Account &gt; আমার দামাদামি থেকে এই দামে অর্ডার করুন।</>
-                    : myOffer.status === "countered"
-                      ? <>💬 দোকান পাল্টা দাম দিয়েছে: <b>{taka(myOffer.current_price)}</b> —
-                          Account &gt; আমার দামাদামি থেকে মেনে নিন বা আবার দাম বলুন।</>
-                      : <>⏳ আপনার প্রস্তাব <b>{taka(myOffer.current_price)}</b> — দোকানের উত্তরের অপেক্ষায়।
-                          অবস্থা Account &gt; আমার দামাদামিতে দেখবেন।</>}
-                </div>
-              ) : offerForm ? (
-                <>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <input inputMode="numeric" placeholder={`আপনার দাম (যেমন: ${Math.round(p.price * 0.85)})`}
-                      value={offerPrice} onChange={(e) => setOfferPrice(toAsciiDigits(e.target.value).replace(/[^\d]/g, ""))}
-                      style={{ flex: 1, border: "1px solid #E5D9A8", borderRadius: 11, padding: "9px 11px", fontSize: 14, fontWeight: 700, minWidth: 0 }} />
-                    <button className="btn btn-primary btn-sm" disabled={offerBusy} onClick={submitOffer}
-                      style={{ flex: "0 0 auto" }}>{offerBusy ? "পাঠানো হচ্ছে…" : "প্রস্তাব পাঠান"}</button>
-                  </div>
-                  <input placeholder="দোকানকে কিছু বলতে চাইলে লিখুন (optional)" value={offerMsg}
-                    onChange={(e) => setOfferMsg(e.target.value)}
-                    style={{ width: "100%", border: "1px solid #E5D9A8", borderRadius: 11, padding: "9px 11px", fontSize: 13, marginTop: 8, boxSizing: "border-box" }} />
-                  <div style={{ fontSize: 11.5, color: "#8A6100", fontWeight: 600, marginTop: 7 }}>
-                    অন্তত {taka(Math.ceil(p.price * 0.5))} প্রস্তাব করতে হবে।{size ? ` Size: ${size}` : ""}{color ? ` · Color: ${color}` : ""} · পরিমাণ {bn(qty)}টি
-                  </div>
-                </>
-              ) : (
-                <button className="btn btn-primary btn-sm" onClick={() => {
-                  if (!savedCustomer()) { flash(false, "🤝 দামাদামি করতে আগে Account tab থেকে login করুন"); return; }
-                  setOfferForm(true);
-                }}>🤝 দামাদামি করুন</button>
-              )}
-            </div>
           )}
 
           {/* Description */}

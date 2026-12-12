@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge, customerFromToken, resolveDistrict, normBdPhone } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge, customerFromToken, resolveDistrict, normBdPhone, stripDamadam } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
@@ -53,34 +53,22 @@ export async function POST(req: Request) {
   if (method === "own" && district !== prod.sdistrict) {
     return NextResponse.json({ error: "দোকানের নিজস্ব ডেলিভারি শুধু একই জেলায় — কুরিয়ার বেছে নিন" }, { status: 400 });
   }
-  // Damadam: accepted offer -> agreed price (server re-validated, never client price)
-  const account0 = await customerFromToken(req);
-  let unitPrice = prod.price, offerId: number | null = null;
-  if (b.offer_id) {
-    if (!account0) return NextResponse.json({ error: "দামাদামির অর্ডারে login লাগবে" }, { status: 401 });
-    const off = (await p.query(
-      `SELECT * FROM offers WHERE id=$1 AND customer_id=$2 AND product_id=$3
-       AND status='accepted' AND order_id IS NULL AND expires_at>now()`,
-      [parseInt(b.offer_id), account0.id, productId])).rows[0];
-    if (!off) return NextResponse.json({ error: "দামাদামির মেয়াদ শেষ বা দাম মেনে নেওয়া হয়নি — আবার দামাদামি করুন" }, { status: 400 });
-    unitPrice = off.current_price; offerId = off.id;
-  }
+  const account = await customerFromToken(req);
+  const unitPrice = prod.price;
   const charge = deliveryCharge(
     { district: prod.sdistrict, delivery_same: prod.delivery_same, delivery_other: prod.delivery_other, free_above: prod.free_above },
     method, district || prod.sdistrict, unitPrice * qty);
   const total = unitPrice * qty + charge;
   const wa = phone;
-  const account = account0;
   const orderCode = "BM-" + Math.random().toString(36).slice(2, 8).toUpperCase();
   const ins = await p.query(
-    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required,customer_id,order_code,district_id,variant_size,variant_color,offer_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+    `INSERT INTO orders (store_id,product_id,product_name,unit_price,qty,delivery_charge,total,customer_name,phone,address,note,buyer_hash,delivery_method,district,advance_required,customer_id,order_code,district_id,variant_size,variant_color)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
     [prod.store_id, productId, prod.name, unitPrice, qty, charge, total,
-     customer, wa, address, clean(b.note, 200) + (offerId ? ` [দামাদামির দাম ৳${unitPrice}]` : ""), buyer ? hash(buyer) : "",
+     customer, wa, address, clean(b.note, 200), buyer ? hash(buyer) : "",
      method, method === "pickup" ? prod.sdistrict : district, !!prod.sadv && method !== "pickup",
-     account?.id ?? null, orderCode, districtRow?.id ?? prod.sdistrict_id ?? null, variantSize, variantColor, offerId]);
+     account?.id ?? null, orderCode, districtRow?.id ?? prod.sdistrict_id ?? null, variantSize, variantColor]);
   const order = ins.rows[0];
-  if (offerId) await p.query("UPDATE offers SET status='ordered', order_id=$1, updated_at=now() WHERE id=$2", [order.id, offerId]);
   if (prod.stock_qty > 0) {
     await p.query(
       `UPDATE products SET stock_qty=GREATEST(stock_qty-$1,0),
@@ -88,9 +76,9 @@ export async function POST(req: Request) {
        WHERE id=$2`, [qty, productId]);
   }
   const methodBn = method === "courier" ? "কুরিয়ার ডেলিভারি" : method === "own" ? "দোকানের নিজস্ব ডেলিভারি" : "দোকান থেকে পিকআপ";
-  const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার ${order.order_code}\nপণ্য: ${prod.name}${variantSize ? ` (Size: ${variantSize})` : ""}${variantColor ? ` (Color: ${variantColor})` : ""} × ${qty}\nডেলিভারি: ${methodBn}\n${offerId ? `দামাদামির দাম: ৳${unitPrice}\n` : ""}মোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;
+  const msg = `আসসালামু আলাইকুম, BazarMap BD থেকে অর্ডার ${order.order_code}\nপণ্য: ${prod.name}${variantSize ? ` (Size: ${variantSize})` : ""}${variantColor ? ` (Color: ${variantColor})` : ""} × ${qty}\nডেলিভারি: ${methodBn}\nমোট COD: ৳${total} (ডেলিভারি চার্জ ৳${charge}সহ)\nনাম: ${customer}\nমোবাইল: ${wa}\nজেলা: ${order.district}\nঠিকানা: ${address || "পিকআপ"}`;
   return NextResponse.json({
-    order: { ...order, store_name: prod.store_name },
+    order: { ...stripDamadam(order), store_name: prod.store_name },
     whatsapp_url: `https://wa.me/${prod.store_whatsapp}?text=${encodeURIComponent(msg)}`,
   }, { status: 201 });
 }
@@ -107,7 +95,7 @@ export async function GET(req: Request) {
       `SELECT o.*, s.name AS store_name FROM orders o JOIN stores s ON s.id=o.store_id
        WHERE ($1<>'' AND s.owner_hash=$1) OR ($2::int IS NOT NULL AND s.seller_id=$2)
        ORDER BY o.created_at DESC LIMIT 200`, [token ? hash(token) : "", customer?.id ?? null]);
-    return NextResponse.json({ orders: rows });
+    return NextResponse.json({ orders: rows.map(stripDamadam) });
   }
   // Daraz-style gating: buyer order list requires login. Guests track by
   // order code + phone only (POST /api/orders/track).
@@ -120,5 +108,5 @@ export async function GET(req: Request) {
      FROM orders o JOIN stores s ON s.id=o.store_id
      WHERE o.customer_id=$1 OR o.phone=$2 ORDER BY o.created_at DESC LIMIT 100`,
     [customer.id, customer.phone]);
-  return NextResponse.json({ orders: rows });
+  return NextResponse.json({ orders: rows.map(stripDamadam) });
 }

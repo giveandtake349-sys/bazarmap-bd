@@ -17,7 +17,6 @@ export type Store = {
   live_until?: string | null; open_now?: boolean; is_live?: boolean; follower_count?: number;
   sold_count?: number;
   plan?: string; plan_expires_at?: string | null; plan_requested?: string;
-  damadam_enabled?: boolean; damadam_min_pct?: number; damadam_auto_accept_pct?: number;
 };
 export type Product = {
   id: number; store_id: number; name: string; price: number; old_price: number | null;
@@ -30,7 +29,6 @@ export type Product = {
   sku?: string; sold_count?: number; favorite_count?: number; product_rating?: number;
   product_review_count?: number; store_rating?: number; store_verified?: boolean;
   store_logo_url?: string; created_at?: string;
-  damadam_enabled?: boolean; damadam_min_pct?: number; store_damadam_enabled?: boolean;
   is_self?: boolean; delivery_to_you?: number; total_to_you?: number;
 };
 export type Review = { id: number; author: string; rating: number; text: string; created_at: string };
@@ -40,24 +38,8 @@ export type Order = {
   customer_name: string; phone: string; address: string; note: string;
   status: string; created_at: string; store_name?: string; store_whatsapp?: string;
   delivery_method?: string; district?: string; advance_required?: boolean; order_code?: string;
-  variant_size?: string; variant_color?: string; offer_id?: number | null;
+  variant_size?: string; variant_color?: string;
 };
-export type Offer = {
-  id: number; product_id: number; store_id: number; customer_id: number;
-  list_price: number; offer_price: number; current_price: number; last_by: string;
-  status: string; rounds: number; message: string; seller_message: string;
-  variant_size: string; variant_color: string; qty: number; order_id: number | null;
-  expires_at: string; created_at: string; product_name: string; product_price: number;
-  product_image?: string; store_name: string; store_district: string; store_area: string;
-  store_logo_url?: string; store_color?: string; customer_name: string; customer_phone: string;
-  store_delivery_same?: number; store_delivery_other?: number; store_free_above?: number;
-};
-export const OFFER_STATUS_BN: Record<string, string> = {
-  pending: '⏳ দোকানের উত্তরের অপেক্ষায়', countered: '💬 দোকান পাল্টা দাম দিয়েছে',
-  accepted: '🎉 দাম মেনে নেওয়া হয়েছে', rejected: '❌ মেনে নেওয়া হয়নি',
-  expired: '⌛ মেয়াদ শেষ', ordered: '✔ অর্ডার হয়ে গেছে',
-};
-
 export const bn = (n: number | string) => String(n).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
 export const taka = (n: number) => "৳" + bn(n.toLocaleString("en-IN"));
 export const TYPE_BN: Record<string, string> = { real: "আসল দোকান", facebook: "ফেসবুক দোকান", virtual: "ভার্চুয়াল দোকান" };
@@ -246,10 +228,17 @@ export type CartItem = {
   name: string; price: number; image_url: string; qty: number;
   variant_size: string; variant_color: string;
   delivery_same: number; delivery_other: number; free_above: number;
-  offer_id?: number; list_price?: number;
 };
 export function loadCart(): CartItem[] {
-  try { return JSON.parse(localStorage.getItem("bm_cart") || "[]"); } catch { return []; }
+  try {
+    const items = JSON.parse(localStorage.getItem("bm_cart") || "[]");
+    if (!Array.isArray(items)) return [];
+    // Damadam removed Dec 12, 2026: restore list price on legacy cart items.
+    return items.map((i: any) => {
+      const { offer_id, list_price, ...rest } = i || {};
+      return { ...rest, price: offer_id && list_price ? list_price : rest.price };
+    });
+  } catch { return []; }
 }
 export function saveCart(items: CartItem[]) {
   localStorage.setItem("bm_cart", JSON.stringify(items));

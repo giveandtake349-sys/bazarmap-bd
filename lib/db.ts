@@ -201,33 +201,7 @@ export async function ensureDb(): Promise<void> {
         );
         CREATE INDEX IF NOT EXISTS idx_follows_customer ON shop_follows(customer_id);
         CREATE INDEX IF NOT EXISTS idx_follows_store ON shop_follows(store_id);
-        -- Differentiators: price comparison + damadam (bargain offers)
-        ALTER TABLE stores ADD COLUMN IF NOT EXISTS damadam_enabled BOOLEAN NOT NULL DEFAULT TRUE;
-        ALTER TABLE stores ADD COLUMN IF NOT EXISTS damadam_min_pct INT NOT NULL DEFAULT 70;
-        ALTER TABLE stores ADD COLUMN IF NOT EXISTS damadam_auto_accept_pct INT NOT NULL DEFAULT 0;
-        ALTER TABLE products ADD COLUMN IF NOT EXISTS damadam_enabled BOOLEAN NOT NULL DEFAULT TRUE;
-        ALTER TABLE products ADD COLUMN IF NOT EXISTS damadam_min_pct INT NOT NULL DEFAULT 0;
-        ALTER TABLE orders ADD COLUMN IF NOT EXISTS offer_id INT;
-        CREATE TABLE IF NOT EXISTS offers (
-          id SERIAL PRIMARY KEY,
-          product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-          store_id INT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
-          customer_id INT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-          list_price INT NOT NULL, offer_price INT NOT NULL, current_price INT NOT NULL,
-          last_by TEXT NOT NULL DEFAULT 'customer',
-          status TEXT NOT NULL DEFAULT 'pending',
-          rounds INT NOT NULL DEFAULT 1,
-          message TEXT NOT NULL DEFAULT '', seller_message TEXT NOT NULL DEFAULT '',
-          variant_size TEXT NOT NULL DEFAULT '', variant_color TEXT NOT NULL DEFAULT '',
-          qty INT NOT NULL DEFAULT 1, order_id INT,
-          expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        );
-        CREATE INDEX IF NOT EXISTS idx_offers_customer ON offers(customer_id, created_at DESC);
-        CREATE INDEX IF NOT EXISTS idx_offers_store ON offers(store_id, created_at DESC);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_active
-          ON offers(customer_id, product_id) WHERE status IN ('pending','countered');
+        -- Price comparison differentiator (no schema needed).
       `);
       for (const d of ALL_DISTRICTS) {
         await p.query(
@@ -269,14 +243,12 @@ export async function ensureDb(): Promise<void> {
       ];
       for (const [storeName, prodName, price, old, cat, tags] of demoCompare) {
         await p.query(
-          `INSERT INTO products (store_id,name,price,old_price,category,description,stock,tags,damadam_enabled)
-           SELECT s.id,$2,$3,$4,$5,'ডেমো পণ্য — দাম তুলনা দেখার জন্য','in',$6,TRUE FROM stores s
+          `INSERT INTO products (store_id,name,price,old_price,category,description,stock,tags)
+           SELECT s.id,$2,$3,$4,$5,'ডেমো পণ্য — দাম তুলনা দেখার জন্য','in',$6 FROM stores s
            WHERE s.is_demo=TRUE AND s.name=$1
              AND NOT EXISTS (SELECT 1 FROM products p WHERE p.store_id=s.id AND p.name=$2)`,
           [storeName, prodName, price, old, cat, tags]);
       }
-      await p.query(`UPDATE products SET damadam_enabled=TRUE WHERE store_id IN (SELECT id FROM stores WHERE is_demo=TRUE)`);
-      await p.query(`UPDATE stores SET damadam_enabled=TRUE, damadam_min_pct=70 WHERE is_demo=TRUE`);
       const { rows } = await p.query("SELECT COUNT(*)::int AS c FROM stores");
       if (rows[0].c === 0) await seed(p);
     })().catch((e) => { global.__bmReady = undefined; throw e; });
@@ -558,5 +530,14 @@ export function similarityScore(a: any, b: any): number {
   if (!meaningful.length) return 0;
   return shared.length / Math.min(ta.length, tb.length);
 }
-export const damadamMinPct = (product: any, store: any) =>
-  Math.max(50, Math.min(100, product?.damadam_min_pct > 0 ? product.damadam_min_pct : (store?.damadam_min_pct ?? 70)));
+
+// Damadam removed Dec 12, 2026: legacy DB columns/table may still exist in
+// production, but they are never exposed through any API response.
+export function stripDamadam<T extends Record<string, any>>(row: T): T {
+  if (!row || typeof row !== "object") return row;
+  const {
+    damadam_enabled, damadam_min_pct, damadam_auto_accept_pct,
+    store_damadam_enabled, offer_id, ...rest
+  } = row as Record<string, any>;
+  return rest as T;
+}
