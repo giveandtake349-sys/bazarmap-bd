@@ -215,7 +215,7 @@ export function compressImage(file: File, maxDim = 640): Promise<string> {
   });
 }
 
-export type Customer = { id: number; phone: string; name: string; district: string; district_id?: number; address: string; role?: string };
+export type Customer = { id: number; phone: string; name: string; district: string; district_id?: number; address: string; role?: string; photo_url?: string; notify_orders?: boolean };
 export function savedCustomer(): { customer: Customer; token: string } | null {
   try {
     const raw = localStorage.getItem("bm_customer");

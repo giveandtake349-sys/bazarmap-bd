@@ -1015,12 +1015,12 @@ function AddStore({ onDone, flash, goAccount }: {
       <div className="pad">
         <div className="signup-wrap" style={{ paddingTop: 30 }}>
           <div className="signup-logo">🏪</div>
-          <h2 className="signup-title">আগে Seller account খুলুন</h2>
+          <h2 className="signup-title">আগে account খুলুন</h2>
           <p className="signup-sub" style={{ lineHeight: 1.65 }}>
-            দোকান আপনার account-এর সাথে যুক্ত থাকবে — নতুন phone-এ login করলেও
-            দোকান, পণ্য আর অর্ডার সব ফিরে পাবেন।
+            একটাই account দিয়ে কেনাকাটা আর দোকান — দুটোই হবে। দোকান আপনার
+            account-এর সাথে যুক্ত থাকবে, নতুন phone-এ login করলেও সব ফিরে পাবেন।
           </p>
-          <button className="btn btn-primary" onClick={goAccount}>Seller Account খুলুন / Login</button>
+          <button className="btn btn-primary" onClick={goAccount}>Account খুলুন / Login</button>
         </div>
       </div>
     );
@@ -1367,7 +1367,7 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
           <p style={{ color: "#636366", fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>
             আপনার দোকান, পণ্য আর অর্ডার দেখতে Seller account-এ login করুন।
           </p>
-          <button className="btn btn-primary" style={{ marginTop: 15 }} onClick={goAccount}>Login / Seller Account খুলুন</button>
+          <button className="btn btn-primary" style={{ marginTop: 15 }} onClick={goAccount}>Login / Account খুলুন</button>
         </div>
       </div>
     );
@@ -1765,7 +1765,6 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
 }) {
   const [acc, setAcc] = useState<{ customer: Customer; token: string } | null>(null);
   const [mode, setMode] = useState<"login" | "register">("register");
-  const [role, setRole] = useState<"customer" | "seller">("customer");
   const [f, setF] = useState({ name: "", phone: "", pin: "", pin2: "", district: "ঢাকা", district_id: 0, address: "", agreement: false });
   const [busy, setBusy] = useState(false);
   const [errs, setErrs] = useState<Record<string, string>>({});
@@ -1803,16 +1802,15 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
     try {
       const r = await fetch(`/api/customers/${mode}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...f, district_id: f.district_id || undefined, pin_confirm: f.pin2, role, owner_token: ownerToken() }),
+        body: JSON.stringify({ ...f, district_id: f.district_id || undefined, pin_confirm: f.pin2, role: "customer", owner_token: ownerToken() }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok) {
         localStorage.setItem("bm_customer", JSON.stringify(d));
         setAcc(d); loadMe(d.token); onAuthChange?.();
         flash(true, mode === "register" ? "🎉 Account তৈরি হয়েছে!" : "স্বাগতম ফিরে আসায়!");
-        if (role === "seller" || d.customer?.role === "seller") {
-          setTimeout(() => (mode === "register" ? goAdd() : (goMine || goAdd)()), 600);
-        }
+        // One account: stay on Account page — seller mode is activated
+        // from there ("Seller hote chan? Dokan khulun") or the dashboard.
       } else {
         if (d.code === "exists") {
           setMode("login"); setF((p) => ({ ...p, pin: "", pin2: "" }));
@@ -1876,10 +1874,9 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
             <button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setErrs({}); }}>Login</button>
             <button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setErrs({}); }}>নতুন Account</button>
           </div>
-          <div className="seg" style={{ marginBottom: 14 }}>
-            <button className={role === "customer" ? "active" : ""} onClick={() => setRole("customer")}>🛍️ Customer</button>
-            <button className={role === "seller" ? "active" : ""} onClick={() => setRole("seller")}>🏪 Seller</button>
-          </div>
+          <p className="signup-sub" style={{ marginTop: -4 }}>
+            একটাই account — কেনাকাটাও হবে, চাইলে পরে দোকানও খুলতে পারবেন।
+          </p>
           {banner && <div className="notice notice-err" style={{ textAlign: "left", marginBottom: 12 }}>{banner}</div>}
           <div className="card" style={{ textAlign: "left" }}>
             {mode === "register" && (
@@ -1916,16 +1913,15 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
               </label>
               {errs.agreement && <div className="field-error">{errs.agreement}</div>}
             </>)}
-            {role === "seller" && mode === "register" && (
+            {mode === "register" && (
               <div className="verify-info-box">
-                🛡️ <b>Seller verification:</b> দোকান live হতে Facebook Page (৫০০+ followers)
-                অথবা Trade License লাগবে। NID/Passport দিলে ⭐ Verified Pro badge পাবেন (optional)।
-                Admin approve করলেই দোকান map-এ live হবে।
+                🏪 দোকান খুলতে চাইলে account খোলার পর <b>"Seller হতে চান? দোকান খুলুন"</b> থেকে
+                দোকানের তথ্য ও verification দিন — আলাদা seller account লাগবে না।
               </div>
             )}
             <button className="btn btn-primary" style={{ marginTop: 12, opacity: busy ? 0.6 : 1 }}
               disabled={busy} onClick={submit}>
-              {busy ? "অপেক্ষা করুন…" : mode === "login" ? "Login করুন" : role === "seller" ? "Seller Account খুলুন" : "Account খুলুন"}
+              {busy ? "অপেক্ষা করুন…" : mode === "login" ? "Login করুন" : "Account খুলুন"}
             </button>
             {mode === "login" && (
               <div style={{ textAlign: "center", marginTop: 10 }}>
@@ -1955,7 +1951,7 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
               <div>
                 <b style={{ fontSize: 16.5 }}>👤 {acc.customer.name}</b>
                 <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
-                  {acc.customer.phone} · {acc.customer.role === "seller" ? "🏪 Seller account" : "🛍️ Customer account"}
+                  {acc.customer.phone}{acc.customer.role === "seller" ? " · 🏪 Seller mode চালু" : ""}
                   {acc.customer.district ? ` · ${acc.customer.district}` : ""}
                 </div>
               </div>
@@ -1971,11 +1967,7 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
               <textarea rows={2} value={acc.customer.address}
                 onChange={(e) => setAcc({ ...acc, customer: { ...acc.customer, address: e.target.value } })} /></div>
             <button className="btn btn-soft" onClick={saveProfile}>Profile save করুন</button>
-            {acc.customer.role === "seller"
-              ? <button className="btn btn-primary" style={{ marginTop: 9 }} onClick={() => (goMine || goAdd)()}>
-                  🏪 Seller Dashboard — আমার দোকান ও অর্ডার</button>
-              : <button className="btn btn-primary" style={{ marginTop: 9 }} onClick={goAdd}>
-                  🏪 Seller হয়ে দোকান খুলুন</button>}
+            {/* Become a Seller card lives on the Profile screen below this card */}
             <div style={{ display: "flex", gap: 14, justifyContent: "center", marginTop: 13 }}>
               <button className="link-btn" onClick={async () => {
                 const cur = prompt("বর্তমান PIN দিন:"); if (!cur) return;
@@ -2059,6 +2051,303 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthC
   );
 }
 
+const POLICY_PAGES: Record<string, { title: string; body: string[] }> = {
+  privacy: {
+    title: "🔒 Privacy Policy (গোপনীয়তা)",
+    body: [
+      "BazarMap BD আপনার যেসব তথ্য নেয়: নাম, মোবাইল/WhatsApp নম্বর, জেলা ও ডেলিভারির ঠিকানা, অর্ডারের তথ্য। Seller হলে দোকানের তথ্য, Facebook Page link, bKash/Nagad নম্বর।",
+      "মোবাইল নম্বর ব্যবহার হয় login, অর্ডার নিশ্চিত করা ও ডেলিভারির যোগাযোগের জন্য। আপনার নম্বর অন্য কোনো কোম্পানির কাছে বিক্রি করা হয় না।",
+      "NID/Passport (শুধু Verified Pro-র জন্য, সম্পূর্ণ optional): পুরো নম্বর সংরক্ষণ করা হয় না — শুধু গোপন hash ও শেষ ৪ সংখ্যা admin যাচাইয়ের জন্য থাকে। ডকুমেন্টের ছবি দিলে তা শুধু admin দেখতে পান এবং যাচাই শেষে মুছে ফেলা যায়।",
+      "PIN গোপন hash আকারে থাকে, কেউ আপনার আসল PIN দেখতে পায় না।",
+      "Account মুছে ফেললে আপনার ব্যক্তিগত তথ্য মুছে যায়; সম্পন্ন অর্ডারের হিসাব seller-এর প্রয়োজনে থাকতে পারে।",
+      "কোনো প্রশ্ন থাকলে Help/Contact থেকে WhatsApp-এ যোগাযোগ করুন।",
+    ],
+  },
+  terms: {
+    title: "📜 Terms of Service (শর্তাবলী)",
+    body: [
+      "BazarMap BD একটি marketplace — দোকান ও পণ্য seller-দের, ডেলিভারি ও পণ্যের মানের দায়িত্ব seller-এর। BazarMap BD ক্রেতা ও seller-কে সংযুক্ত করে।",
+      "একজন ব্যক্তির একটাই account (মোবাইল নম্বর + PIN)। একই account দিয়ে কেনাকাটা ও দোকান — দুটোই করা যায়।",
+      "Seller-কে আসল তথ্য দিতে হবে। দোকানের নাম Facebook Page অথবা Trade License-এর নামের সাথে মিলতে হবে। ভুয়া তথ্য বা প্রতারণা করলে দোকান/account বন্ধ করা হতে পারে।",
+      "পেমেন্ট মূলত Cash on Delivery (COD) — পণ্য হাতে পেয়ে টাকা দিন। কোনো seller অগ্রিম ডেলিভারি চার্জ চাইলে অর্ডারের আগেই তা জানানো হবে।",
+      "Subscription plan (Featured ৳299/মাস, Pro ৳499/মাস) bKash-এ payment করে admin activation-এর মাধ্যমে চালু হয়। মেয়াদ শেষ হলে দোকান Free plan-এ ফিরে যায়। বিক্রিতে কোনো commission নেওয়া হয় না।",
+      "নিষিদ্ধ পণ্য (আইনবিরুদ্ধ, ভেজাল, চোরাই) বিক্রি করা যাবে না।",
+    ],
+  },
+  returns: {
+    title: "↩️ Return / Refund Policy",
+    body: [
+      "প্রতিটি পণ্যের page-এ ওই দোকানের return policy লেখা থাকে (যেমন ৭ দিন)। কেনার আগে দেখে নিন।",
+      "ভুল/নষ্ট পণ্য পেলে ডেলিভারির সময়ই কুরিয়ারকে জানান এবং seller-কে WhatsApp করুন — ছবি পাঠালে দ্রুত সমাধান হয়।",
+      "Return গ্রহণ হলে seller পণ্য বদলে দিবেন অথবা টাকা ফেরত দিবেন (bKash/Nagad-এ)। ডেলিভারি চার্জ ফেরত seller-এর policy অনুযায়ী।",
+      "Seller সমাধান না দিলে Help/Contact থেকে BazarMap BD admin-কে order code সহ জানান — আমরা যাচাই করে ব্যবস্থা নিবো, প্রয়োজনে দোকান বন্ধ করা হবে।",
+      "ব্যবহৃত/ক্ষতিগ্রস্ত পণ্য (ক্রেতার কারণে) return নাও হতে পারে। খাবার ও ব্যক্তিগত যত্নের পণ্যে স্বাস্থ্যগত কারণে return সীমিত হতে পারে।",
+    ],
+  },
+  about: {
+    title: "ℹ️ About BazarMap BD",
+    body: [
+      "BazarMap BD — বাংলাদেশের ৬৪ জেলার দোকান এক map-এ। আসল দোকান, Facebook Page-এর দোকান আর virtual দোকান — সবাই map-এ নিজের নাম ও logo নিয়ে থাকতে পারে।",
+      "ক্রেতা map বা feed থেকে দোকান খুঁজে সরাসরি shop page-এ গিয়ে পণ্য দেখে Cash on Delivery-তে অর্ডার করতে পারেন, অথবা WhatsApp-এ কথা বলতে পারেন।",
+      "Seller-দের জন্য Free দোকান, চাইলে Featured/Pro subscription। বিক্রিতে কোনো commission নেই।",
+      "আমাদের লক্ষ্য: ছোট দোকান ও Facebook seller-দের পুরো বাংলাদেশের ক্রেতার কাছে পৌঁছে দেওয়া।",
+    ],
+  },
+};
+
+function SettingsScreen({ flash, goAdd, goMine, goLogin, onAuthChange }: {
+  flash: (ok: boolean, t: string) => void; goAdd: () => void; goMine: () => void;
+  goLogin: () => void; onAuthChange: () => void;
+}) {
+  const [page, setPage] = useState<string>("list");
+  const acc = savedCustomer();
+  const [profile, setProfile] = useState<any>(acc?.customer || {});
+  const [addresses, setAddresses] = useState<any[]>([]);
+  const [newAddr, setNewAddr] = useState({ label: "বাসা", district: "ঢাকা", address: "" });
+  const [pins, setPins] = useState({ cur: "", next: "", next2: "" });
+  const [delPin, setDelPin] = useState("");
+  const [lang, setLang] = useState(() => { try { return localStorage.getItem("bm_lang") || "bn"; } catch { return "bn"; } });
+  const [shopStatus, setShopStatus] = useState("");
+  useEffect(() => {
+    const a = savedCustomer();
+    if (!a) return;
+    fetch("/api/customers/me", { headers: { "x-customer-token": a.token } })
+      .then((r) => r.json()).then((d) => {
+        if (d.customer) setProfile(d.customer);
+        setAddresses(d.addresses || []);
+        const st = (d.stores || [])[0];
+        setShopStatus(!st ? "" : st.verification_status === "verified" ? "✔ দোকান live"
+          : st.verification_status === "name_mismatch" ? "⚠️ নাম মিলছে না"
+          : st.verification_status === "rejected" ? "❌ Verification rejected" : "⏳ Verification pending");
+      }).catch(() => {});
+  }, []);
+  const needLogin = (what: string) => { flash(false, `${what} login করে করুন।`); goLogin(); };
+  async function saveProfile(patch: any = {}) {
+    const a = savedCustomer(); if (!a) return needLogin("Profile বদলাতে");
+    const body = { ...profile, ...patch };
+    const r = await fetch("/api/customers/me", {
+      method: "PATCH", headers: { "Content-Type": "application/json", "x-customer-token": a.token },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      setProfile(d.customer);
+      localStorage.setItem("bm_customer", JSON.stringify({ ...a, customer: d.customer }));
+      flash(true, "✔ Save হয়েছে!");
+    } else flash(false, d.error || "Save করা যায়নি।");
+  }
+  const Row = ({ icon, title, sub, onClick, danger }: any) => (
+    <button className="settings-row" onClick={onClick}>
+      <span className="settings-ic">{icon}</span>
+      <span style={{ flex: 1, textAlign: "left" }}>
+        <b style={{ display: "block", fontSize: 14.5, color: danger ? "#FF3B30" : "#111" }}>{title}</b>
+        {sub && <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>{sub}</span>}
+      </span><span style={{ color: "#C7C7CC", fontWeight: 800 }}>›</span>
+    </button>
+  );
+  const Back = () => (
+    <button className="link-btn" style={{ marginBottom: 10 }} onClick={() => setPage("list")}>‹ Settings</button>
+  );
+
+  if (POLICY_PAGES[page]) {
+    const p = POLICY_PAGES[page];
+    return (
+      <div>
+        <Back />
+        <h2 className="section-title" style={{ fontSize: 19 }}>{p.title}</h2>
+        <div className="card" style={{ fontSize: 14, lineHeight: 1.7, color: "#3A3A3C" }}>
+          {p.body.map((t, i) => <p key={i} style={{ margin: i ? "11px 0 0" : 0 }}>{t}</p>)}
+        </div>
+      </div>
+    );
+  }
+  if (page === "profile") {
+    if (!acc) return <div><Back /><EmptyState icon="👤" title="Login করুন" sub="Profile বদলাতে login লাগবে।" /></div>;
+    return (
+      <div>
+        <Back />
+        <h2 className="section-title" style={{ fontSize: 19 }}>✏️ Edit Profile</h2>
+        <div className="card">
+          <ImageField label="Profile ছবি" value={profile.photo_url || ""} maxDim={320}
+            onChange={(v) => { setProfile({ ...profile, photo_url: v }); saveProfile({ photo_url: v }); }} />
+          <div className="field"><label>নাম</label>
+            <input value={profile.name || ""} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></div>
+          <div className="field"><label>মোবাইল (login ID — বদলানো যায় না)</label>
+            <input value={profile.phone || ""} disabled /></div>
+          <div className="field"><label>জেলা</label>
+            <DistrictSelect value={profile.district || "ঢাকা"}
+              onChange={(v, id) => setProfile({ ...profile, district: v, district_id: id || 0 })} /></div>
+          <div className="field"><label>প্রধান ঠিকানা</label>
+            <textarea rows={2} value={profile.address || ""}
+              onChange={(e) => setProfile({ ...profile, address: e.target.value })} /></div>
+          <button className="btn btn-primary" onClick={() => saveProfile()}>Save করুন</button>
+        </div>
+      </div>
+    );
+  }
+  if (page === "addresses") {
+    if (!acc) return <div><Back /><EmptyState icon="📍" title="Login করুন" sub="ঠিকানা save করতে login লাগবে।" /></div>;
+    return (
+      <div>
+        <Back />
+        <h2 className="section-title" style={{ fontSize: 19 }}>📍 Saved ঠিকানা</h2>
+        {addresses.map((a) => (
+          <div key={a.id} className="card" style={{ padding: 12, marginBottom: 8, display: "flex", gap: 8, alignItems: "center" }}>
+            <div style={{ flex: 1 }}><b style={{ fontSize: 13.5 }}>{a.label}</b>
+              <div style={{ color: "#636366", fontSize: 12.5 }}>{a.address} · {a.district}</div></div>
+            <button className="chip" style={{ color: "#FF3B30" }} onClick={async () => {
+              await fetch(`/api/customers/addresses?id=${a.id}`,
+                { method: "DELETE", headers: { "x-customer-token": acc.token } });
+              setAddresses(addresses.filter((x) => x.id !== a.id));
+            }}>মুছুন</button>
+          </div>
+        ))}
+        <div className="card" style={{ padding: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div className="field"><label>নাম (বাসা/অফিস)</label>
+              <input value={newAddr.label} onChange={(e) => setNewAddr({ ...newAddr, label: e.target.value })} /></div>
+            <div className="field"><label>জেলা</label>
+              <DistrictSelect value={newAddr.district} onChange={(v) => setNewAddr({ ...newAddr, district: v })} /></div>
+          </div>
+          <div className="field"><label>ঠিকানা</label>
+            <input placeholder="বাসা/হোল্ডিং, রোড, এলাকা" value={newAddr.address}
+              onChange={(e) => setNewAddr({ ...newAddr, address: e.target.value })} /></div>
+          <button className="btn btn-soft" onClick={async () => {
+            const r = await fetch("/api/customers/addresses", {
+              method: "POST", headers: { "Content-Type": "application/json", "x-customer-token": acc.token },
+              body: JSON.stringify(newAddr),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (r.ok) { flash(true, "✔ ঠিকানা যোগ হয়েছে!"); setAddresses([...addresses, d.address || { ...newAddr, id: Date.now() }]); setNewAddr({ label: "বাসা", district: "ঢাকা", address: "" }); }
+            else flash(false, d.error || "ঠিকানা যোগ করা যায়নি।");
+          }}>＋ ঠিকানা যোগ করুন</button>
+        </div>
+      </div>
+    );
+  }
+  if (page === "pin") {
+    if (!acc) return <div><Back /><EmptyState icon="🔑" title="Login করুন" sub="PIN বদলাতে login লাগবে।" /></div>;
+    return (
+      <div>
+        <Back />
+        <h2 className="section-title" style={{ fontSize: 19 }}>🔑 PIN বদলান</h2>
+        <div className="card">
+          <div className="field"><label style={{ textAlign: "center" }}>বর্তমান PIN</label>
+            <PinBoxes value={pins.cur} idPrefix="curpin" onChange={(v) => setPins({ ...pins, cur: v })} /></div>
+          <div className="field"><label style={{ textAlign: "center" }}>নতুন PIN</label>
+            <PinBoxes value={pins.next} idPrefix="newpin" onChange={(v) => setPins({ ...pins, next: v })} /></div>
+          <div className="field"><label style={{ textAlign: "center" }}>নতুন PIN আবার দিন</label>
+            <PinBoxes value={pins.next2} idPrefix="newpin2" onChange={(v) => setPins({ ...pins, next2: v })} /></div>
+          <button className="btn btn-primary" onClick={async () => {
+            if (pins.next.length !== 4) { flash(false, "নতুন PIN ৪ সংখ্যার হতে হবে"); return; }
+            if (pins.next !== pins.next2) { flash(false, "দুইবার দেওয়া নতুন PIN মিলছে না"); return; }
+            const r = await fetch("/api/customers/me", {
+              method: "PATCH", headers: { "Content-Type": "application/json", "x-customer-token": acc.token },
+              body: JSON.stringify({ current_pin: pins.cur, new_pin: pins.next }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (r.ok) { flash(true, "✔ PIN বদল হয়েছে!"); setPins({ cur: "", next: "", next2: "" }); setPage("list"); }
+            else flash(false, d.error || "PIN বদলানো যায়নি।");
+          }}>PIN বদলান</button>
+        </div>
+      </div>
+    );
+  }
+  if (page === "delete") {
+    if (!acc) return <div><Back /><EmptyState icon="🗑️" title="Login করুন" sub="Account মুছতে login লাগবে।" /></div>;
+    return (
+      <div>
+        <Back />
+        <h2 className="section-title" style={{ fontSize: 19 }}>🗑️ Account মুছুন</h2>
+        <div className="card">
+          <p style={{ fontSize: 13.5, color: "#636366", lineHeight: 1.65, marginTop: 0 }}>
+            Account মুছলে আপনার তথ্য, ঠিকানা ও পছন্দের তালিকা মুছে যাবে। দোকান থাকলে তা লুকিয়ে যাবে।
+            নিশ্চিত করতে আপনার PIN দিন।
+          </p>
+          <div className="field"><label style={{ textAlign: "center" }}>আপনার PIN</label>
+            <PinBoxes value={delPin} idPrefix="delpin" onChange={setDelPin} /></div>
+          <button className="btn btn-danger" onClick={async () => {
+            if (!confirm("সত্যিই account মুছে ফেলবেন?")) return;
+            const r = await fetch("/api/customers/me", {
+              method: "DELETE", headers: { "Content-Type": "application/json", "x-customer-token": acc.token },
+              body: JSON.stringify({ pin: delPin }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (r.ok) { localStorage.removeItem("bm_customer"); flash(true, "Account মুছে ফেলা হয়েছে।"); onAuthChange(); goLogin(); }
+            else flash(false, d.error || "মুছতে সমস্যা হয়েছে।");
+          }}>Account মুছে ফেলুন</button>
+        </div>
+      </div>
+    );
+  }
+  const isSeller = acc?.customer.role === "seller";
+  return (
+    <div>
+      <h2 className="section-title" style={{ fontSize: 20, marginTop: 2 }}>⚙️ Settings</h2>
+      <div className="settings-group">
+        <Row icon="🏪" title={isSeller ? "আমার দোকান (Seller Dashboard)" : "Become a Seller — দোকান খুলতে চান?"}
+          sub={isSeller ? (shopStatus || "পণ্য, অর্ডার, stats") : "Free দোকান খুলুন, commission নেই"}
+          onClick={() => !acc ? needLogin("দোকান খুলতে") : isSeller ? goMine() : goAdd()} />
+        <Row icon="✏️" title="Edit Profile" sub={acc ? `${profile.name || ""} · ${profile.district || ""}` : "Login করুন"}
+          onClick={() => acc ? setPage("profile") : needLogin("Profile বদলাতে")} />
+        <Row icon="📍" title="Saved ঠিকানা" sub="ডেলিভারির ঠিকানা"
+          onClick={() => acc ? setPage("addresses") : needLogin("ঠিকানা দেখতে")} />
+        <Row icon="🔑" title="PIN বদলান" sub="Login PIN পরিবর্তন"
+          onClick={() => acc ? setPage("pin") : needLogin("PIN বদলাতে")} />
+      </div>
+      <div className="settings-group">
+        <div className="settings-row" style={{ cursor: "default" }}>
+          <span className="settings-ic">🔔</span>
+          <span style={{ flex: 1, textAlign: "left" }}>
+            <b style={{ display: "block", fontSize: 14.5 }}>Order updates</b>
+            <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>অর্ডারের খবর WhatsApp-এ পাবেন</span>
+          </span>
+          <button className={`switch ${profile.notify_orders !== false && acc ? "on" : ""}`} aria-label="Order updates"
+            onClick={() => {
+              if (!acc) return needLogin("Notification বদলাতে");
+              const next = !(profile.notify_orders !== false);
+              setProfile({ ...profile, notify_orders: next });
+              saveProfile({ notify_orders: next });
+            }}><span /></button>
+        </div>
+        <div className="settings-row" style={{ cursor: "default" }}>
+          <span className="settings-ic">🌐</span>
+          <span style={{ flex: 1, textAlign: "left" }}>
+            <b style={{ display: "block", fontSize: 14.5 }}>Language / ভাষা</b>
+            <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>
+              {lang === "bn" ? "বাংলা (default)" : "English পছন্দ save আছে — interface এখন বাংলায়"}
+            </span>
+          </span>
+          <div className="seg" style={{ width: 132, flex: "0 0 auto" }}>
+            <button className={lang === "bn" ? "active" : ""} onClick={() => { setLang("bn"); try { localStorage.setItem("bm_lang", "bn"); } catch {} }}>বাংলা</button>
+            <button className={lang === "en" ? "active" : ""} onClick={() => { setLang("en"); try { localStorage.setItem("bm_lang", "en"); } catch {} flash(true, "English preference save হয়েছে — পুরো English interface শীঘ্রই আসছে।"); }}>English</button>
+          </div>
+        </div>
+      </div>
+      <div className="settings-group">
+        <Row icon="🔒" title="Privacy Policy" sub="আপনার তথ্য কিভাবে ব্যবহার হয়" onClick={() => setPage("privacy")} />
+        <Row icon="📜" title="Terms of Service" sub="ব্যবহারের শর্তাবলী" onClick={() => setPage("terms")} />
+        <Row icon="↩️" title="Return / Refund" sub="ফেরত ও টাকা ফেরতের নিয়ম" onClick={() => setPage("returns")} />
+        <Row icon="💬" title="Help / Contact" sub="WhatsApp-এ সাহায্য নিন"
+          onClick={() => window.open(`https://wa.me/${OWNER_WHATSAPP}?text=${encodeURIComponent("আসসালামু আলাইকুম, BazarMap BD নিয়ে সাহায্য দরকার।")}`, "_blank")} />
+        <Row icon="ℹ️" title="About BazarMap BD" sub="আমাদের সম্পর্কে" onClick={() => setPage("about")} />
+      </div>
+      <div className="settings-group">
+        {acc
+          ? <Row icon="🚪" title="Logout" sub={profile.phone || ""} onClick={async () => {
+              fetch("/api/customers/logout", { method: "POST", headers: { "x-customer-token": acc.token } }).catch(() => {});
+              localStorage.removeItem("bm_customer"); flash(true, "Logout হয়েছে।"); onAuthChange(); goLogin();
+            }} />
+          : <Row icon="👤" title="Login / Account খুলুন" sub="একটাই account — কেনা ও বিক্রি দুটোই" onClick={goLogin} />}
+        {acc && <Row icon="🗑️" title="Delete Account" sub="Account ও তথ্য মুছে ফেলুন" danger onClick={() => setPage("delete")} />}
+      </div>
+      <p style={{ textAlign: "center", color: "#AEAEB2", fontSize: 12.5, fontWeight: 600 }}>
+        BazarMap BD · Version 1.0.0
+      </p>
+    </div>
+  );
+}
+
 function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSelectProduct, pickDistrict, districtCounts, districtRows, goAdd, goGuest, goMine }: {
   flash: (ok: boolean, t: string) => void;
   favStores: Set<number>; favProducts: Set<number>;
@@ -2067,7 +2356,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   pickDistrict: (d: string) => void; districtCounts: Record<string, number>; districtRows: any[];
   goAdd: () => void; goGuest: () => void; goMine: () => void;
 }) {
-  const [section, setSection] = useState<"account" | "fav" | "orders" | "plans">("account");
+  const [section, setSection] = useState<"account" | "fav" | "orders" | "plans" | "settings">("account");
   const [favData, setFavData] = useState<{ stores: Store[]; products: Product[] }>({ stores: [], products: [] });
   const [followedStores, setFollowedStores] = useState<Store[]>([]);
   const [myOrders, setMyOrders] = useState<Order[]>([]);
@@ -2076,6 +2365,17 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   const [authTick, setAuthTick] = useState(0);
   const loggedIn = !!savedCustomer();
   const isSeller = savedCustomer()?.customer.role === "seller";
+  const [myStoreStatus, setMyStoreStatus] = useState("");
+  useEffect(() => {
+    if (!savedCustomer() || savedCustomer()!.customer.role !== "seller") { setMyStoreStatus(""); return; }
+    fetch("/api/stores?mine=1", { headers: authHeaders() }).then((r) => r.json()).then((d) => {
+      const st = (d.stores || [])[0];
+      setMyStoreStatus(!st ? "" : st.verification_status === "verified" ? "✔ দোকান live"
+        : st.verification_status === "name_mismatch" ? "⚠️ নাম মিলছে না — ঠিক করুন"
+        : st.verification_status === "rejected" ? "❌ Verification rejected"
+        : "⏳ Verification pending");
+    }).catch(() => {});
+  }, [authTick]);
   const [admin, setAdmin] = useState<any>(null);
 
   async function loadFav() {
@@ -2134,7 +2434,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
           <span className="avatar" style={{ width: 42, height: 42, borderRadius: 13, background: "#111", fontSize: 19 }}>🏪</span>
           <span style={{ flex: 1, textAlign: "left" }}>
             <b style={{ display: "block", fontSize: 14.5 }}>আমার দোকান (Seller Dashboard)</b>
-            <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>পণ্য, অর্ডার, stats, দোকানের সেটিংস</span>
+            <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>পণ্য, অর্ডার, stats{myStoreStatus ? ` · ${myStoreStatus}` : ""}</span>
           </span><span>›</span>
         </button>
       )}
@@ -2144,10 +2444,40 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
           <button className={section === "fav" ? "active" : ""} onClick={() => setSection("fav")}>♥ পছন্দের</button>
           <button className={section === "orders" ? "active" : ""} onClick={() => setSection("orders")}>🛒 আমার অর্ডার</button>
           <button className={section === "plans" ? "active" : ""} onClick={() => setSection("plans")}>Seller Plan</button>
+          <button className={section === "settings" ? "active" : ""} onClick={() => setSection("settings")}>⚙️ Settings</button>
         </div>
       )}
 
-      {(!loggedIn || section === "account") && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} goMine={goMine} onAuthChange={() => setAuthTick((t) => t + 1)} />}
+      {section !== "settings" && (!loggedIn || section === "account") && (<>
+        <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} goMine={goMine} onAuthChange={() => setAuthTick((t) => t + 1)} />
+        <button className="seller-card" onClick={() => !loggedIn ? window.scrollTo({ top: 0, behavior: "smooth" }) : isSeller ? goMine() : goAdd()}>
+          <span style={{ fontSize: 30 }}>🏪</span>
+          <span style={{ flex: 1 }}>
+            <b style={{ display: "block", fontSize: 16.5 }}>
+              {isSeller ? "আমার দোকান (Seller Dashboard)" : "Become a Seller — দোকান খুলুন"}
+            </b>
+            <span style={{ fontSize: 12.5, opacity: .88, fontWeight: 600 }}>
+              {isSeller ? (myStoreStatus || "পণ্য, অর্ডার, stats, plan upgrade")
+                : loggedIn ? "Free দোকান · map-এ নাম ও logo · কোনো commission নেই"
+                : "আগে account খুলুন, তারপর একই account-এ দোকান"}
+            </span>
+          </span><span style={{ fontSize: 20, fontWeight: 800 }}>›</span>
+        </button>
+        <div className="settings-group">
+          <button className="settings-row" onClick={() => { setSection("settings"); window.scrollTo({ top: 0 }); }}>
+            <span className="settings-ic">⚙️</span>
+            <span style={{ flex: 1, textAlign: "left" }}>
+              <b style={{ display: "block", fontSize: 14.5 }}>Settings</b>
+              <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>Profile, PIN, notification, privacy, help</span>
+            </span><span style={{ color: "#C7C7CC", fontWeight: 800 }}>›</span>
+          </button>
+        </div>
+      </>)}
+      {section === "settings" && (
+        <SettingsScreen flash={flash} goAdd={goAdd} goMine={goMine}
+          goLogin={() => { setSection("account"); window.scrollTo({ top: 0 }); }}
+          onAuthChange={() => setAuthTick((t) => t + 1)} />
+      )}
 
       {loggedIn && section === "fav" && followedStores.length > 0 && (
         <>

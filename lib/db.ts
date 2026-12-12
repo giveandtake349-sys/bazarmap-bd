@@ -67,6 +67,8 @@ export async function ensureDb(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         -- additive upgrade: images + counters on stores
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS photo_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS notify_orders BOOLEAN NOT NULL DEFAULT TRUE;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan_requested TEXT NOT NULL DEFAULT '';
@@ -371,7 +373,7 @@ export async function customerFromToken(req: Request) {
   const token = req.headers.get("x-customer-token") || "";
   if (!token) return null;
   const { rows } = await pool().query(
-    `SELECT c.id,c.phone,c.name,c.district,c.district_id,c.address,c.role FROM customer_sessions s
+    `SELECT c.id,c.phone,c.name,c.district,c.district_id,c.address,c.role,c.photo_url,c.notify_orders FROM customer_sessions s
      JOIN customers c ON c.id=s.customer_id
      WHERE s.token_hash=$1 AND s.expires_at>now()`, [hash(token)]);
   return rows[0] || null;

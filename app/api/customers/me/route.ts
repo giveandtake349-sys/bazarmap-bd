@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, customerFromToken, resolveDistrict, pinHash, normBdPhone } from "@/lib/db";
+import { pool, ensureDb, customerFromToken, resolveDistrict, pinHash, normBdPhone, validImage, toAsciiDigits } from "@/lib/db";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +30,7 @@ export async function PATCH(req: Request) {
   const p = pool();
   // PIN change
   if (b.new_pin !== undefined) {
-    const cur = String(b.current_pin ?? ""); const next = String(b.new_pin ?? "");
+    const cur = toAsciiDigits(b.current_pin ?? ""); const next = toAsciiDigits(b.new_pin ?? "");
     if (!/^\d{4}$/.test(next)) return NextResponse.json({ error: "নতুন PIN ৪ সংখ্যার হতে হবে" }, { status: 400 });
     const { rows } = await p.query("SELECT pin_hash,phone FROM customers WHERE id=$1", [c.id]);
     const given = Buffer.from(pinHash(rows[0].phone, cur));
@@ -45,10 +45,13 @@ export async function PATCH(req: Request) {
   const districtRow = await resolveDistrict(b.district_id, b.district ?? c.district);
   const address = String(b.address ?? c.address).trim().slice(0, 200);
   const role = b.role === "seller" ? "seller" : c.role;
+  const photo = b.photo_url !== undefined ? String(b.photo_url) : (c.photo_url ?? "");
+  if (!validImage(photo)) return NextResponse.json({ error: "ছবি ঠিকমতো দিন" }, { status: 400 });
+  const notify = b.notify_orders !== undefined ? !!b.notify_orders : (c.notify_orders ?? true);
   const { rows } = await p.query(
-    `UPDATE customers SET name=$1,district=$2,district_id=$3,address=$4,role=$5
-     WHERE id=$6 RETURNING id,phone,name,district,district_id,address,role`,
-    [name, districtRow?.name_bn ?? c.district, districtRow?.id ?? c.district_id, address, role, c.id]);
+    `UPDATE customers SET name=$1,district=$2,district_id=$3,address=$4,role=$5,photo_url=$6,notify_orders=$7
+     WHERE id=$8 RETURNING id,phone,name,district,district_id,address,role,photo_url,notify_orders`,
+    [name, districtRow?.name_bn ?? c.district, districtRow?.id ?? c.district_id, address, role, photo, notify, c.id]);
   return NextResponse.json({ customer: rows[0] });
 }
 
@@ -60,7 +63,7 @@ export async function DELETE(req: Request) {
   const b = await req.json().catch(() => ({}));
   const p = pool();
   const { rows } = await p.query("SELECT pin_hash,phone FROM customers WHERE id=$1", [c.id]);
-  if (!rows[0] || pinHash(rows[0].phone, String(b.pin ?? "")) !== rows[0].pin_hash) {
+  if (!rows[0] || pinHash(rows[0].phone, toAsciiDigits(b.pin ?? "")) !== rows[0].pin_hash) {
     return NextResponse.json({ error: "PIN ঠিক নয়" }, { status: 401 });
   }
   await p.query("UPDATE stores SET hidden=TRUE WHERE seller_id=$1", [c.id]);

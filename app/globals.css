@@ -293,3 +293,15 @@ a{color:#007AFF;text-decoration:none}
 .step-label{font-size:12.5px;font-weight:800;color:#007AFF;margin-bottom:12px}
 .guest-hero{text-align:center;padding:26px 18px}
 .login-gate{text-align:center;padding:30px 20px}
+
+.settings-group{background:#fff;border-radius:18px;box-shadow:0 4px 16px rgba(0,0,0,.05);margin-bottom:13px;overflow:hidden}
+.settings-row{display:flex;align-items:center;gap:11px;width:100%;background:#fff;border:0;border-bottom:.5px solid #F0F0F3;padding:12px 14px;cursor:pointer;text-align:left}
+.settings-row:last-child{border-bottom:0}
+.settings-row:active{background:#F2F2F7}
+.settings-ic{width:36px;height:36px;border-radius:11px;background:#F2F2F7;display:grid;place-items:center;font-size:18px;flex:0 0 auto}
+.switch{width:50px;height:30px;border-radius:99px;border:0;background:#E5E5EA;position:relative;cursor:pointer;flex:0 0 auto;transition:background .2s}
+.switch span{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.2);transition:left .2s}
+.switch.on{background:#34C759}.switch.on span{left:23px}
+.seller-card{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;cursor:pointer;
+  background:linear-gradient(120deg,#0F766E,#134E4A);color:#fff;border-radius:20px;padding:16px;margin:14px 0;
+  box-shadow:0 10px 26px rgba(15,118,110,.35)}

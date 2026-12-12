@@ -75,7 +75,7 @@ export async function POST(req: Request) {
   if (b.action === "activate_plan") {
     const plan = b.plan === "pro" ? "pro" : b.plan === "featured" ? "featured" : "";
     if (!plan) return NextResponse.json({ error: "Plan বেছে নিন (featured/pro)" }, { status: 400 });
-    const days = Math.max(0, Math.min(365, parseInt(b.days) || 30));
+    const days = Math.max(0, Math.min(365, b.days === undefined ? 30 : parseInt(b.days) || 0));
     const cur = (await pool().query("SELECT doc_verified,is_demo FROM stores WHERE id=$1", [sid])).rows[0];
     if (!cur) return NextResponse.json({ error: "দোকান পাওয়া যায়নি" }, { status: 404 });
     if (!cur.doc_verified && !cur.is_demo) {
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
     if (b.action === "activate_plan") {
     const plan = b.plan === "pro" ? "pro" : b.plan === "featured" ? "featured" : "";
     if (!plan) return NextResponse.json({ error: "Plan বেছে নিন (featured/pro)" }, { status: 400 });
-    const days = Math.max(0, Math.min(365, parseInt(b.days) || 30));
+    const days = Math.max(0, Math.min(365, b.days === undefined ? 30 : parseInt(b.days) || 0));
     const cur = (await pool().query("SELECT doc_verified,is_demo FROM stores WHERE id=$1", [sid])).rows[0];
     if (!cur) return NextResponse.json({ error: "দোকান পাওয়া যায়নি" }, { status: 404 });
     if (!cur.doc_verified && !cur.is_demo) {
