@@ -67,6 +67,10 @@ export async function ensureDb(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         -- additive upgrade: images + counters on stores
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS fb_page_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS trade_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS name_match BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS pending_name TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT NOT NULL DEFAULT '';
@@ -284,12 +288,32 @@ export type VerifyInput = {
   verify_path?: string; verify_name?: string; doc_type?: string; doc_number?: string;
   doc_photo?: string; fb_followers?: any; facebook?: string; bkash?: string; agreement?: any;
   trade_license?: string; trade_photo?: string;
+  name?: string; fb_page_name?: string; trade_name?: string;
 };
+// Shop-name rule: store name must match the Facebook Page name (or trade
+// license name) — the shop must really exist under that name.
+const NAME_SUFFIXES = new Set(["shop","store","house","enterprise","enterprises","traders","trading",
+  "bd","bangladesh","online","mart","point","center","centre","দোকান","স্টোর","হাউস",
+  "এন্টারপ্রাইজ","ট্রেডার্স","বিডি","বাংলাদেশ","অনলাইন","মার্ট","পয়েন্ট","সেন্টার"]);
+export function normalizeShopName(v: any): string {
+  const tokens = String(v ?? "").toLowerCase()
+    .replace(/\(\s*(ডেমো|demo)\s*\)/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean)
+    .filter((t) => !NAME_SUFFIXES.has(t));
+  return tokens.join("");
+}
+export function shopNamesMatch(storeName: any, proofName: any): boolean {
+  const a = normalizeShopName(storeName), b = normalizeShopName(proofName);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return short.length >= 4 && long.includes(short);
+}
 // Two-level verification:
 //  Level 1 (store goes live): WhatsApp + (Facebook Page 500+ followers OR trade license)
 //  Level 2 Verified Pro (optional): additionally NID/Passport verified.
 export function validateVerification(b: VerifyInput, facebookLink: string):
-  { error: string } | { path: string; name: string; docType: string; last4: string; docHash: string; photo: string; followers: number; bkash: string; tradeLicense: string; tradePhoto: string; hasDoc: boolean } {
+  { error: string } | { path: string; name: string; docType: string; last4: string; docHash: string; photo: string; followers: number; bkash: string; tradeLicense: string; tradePhoto: string; hasDoc: boolean; fbPageName: string; tradeName: string; nameMatch: boolean } {
   const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
   if (!b.agreement) return { error: "শর্তে সম্মতি দিতে হবে (আসল পণ্য, COD/ডেলিভারির দায়িত্ব, প্রতারণা নয়)" };
   const bk = normBdPhone(b.bkash);
@@ -297,17 +321,21 @@ export function validateVerification(b: VerifyInput, facebookLink: string):
   const path = b.verify_path === "trade" ? "trade" : b.verify_path === "facebook" ? "facebook" : "";
   if (!path) return { error: "Level 1 verification বেছে নিন: Facebook Page (৫০০+ followers) অথবা Trade License" };
   let followers = 0; let tradeLicense = ""; let tradePhoto = "";
+  const fbPageName = clean(b.fb_page_name, 100);
+  const tradeName = clean(b.trade_name, 100);
   if (path === "facebook") {
     followers = parseInt(toAsciiDigits(b.fb_followers)) || 0;
     if (!/^https:\/\/(www\.)?(facebook\.com|fb\.com)\//.test(facebookLink)) {
       return { error: "Facebook Page-এর link দিন" };
     }
     if (followers < 500) return { error: "Facebook Page-এ কমপক্ষে ৫০০ followers থাকতে হবে" };
+    if (fbPageName.length < 2) return { error: "Facebook Page-এর আসল নামটি লিখুন (Page-এ যেভাবে দেখায়)" };
   } else {
     tradeLicense = clean(b.trade_license, 60);
     tradePhoto = String(b.trade_photo ?? "");
     if (tradeLicense.length < 4 && !tradePhoto) return { error: "Trade License নম্বর অথবা ছবি দিন" };
     if (!validImage(tradePhoto)) return { error: "Trade License-এর ছবি ঠিকমতো দিন" };
+    if (tradeName.length < 2) return { error: "Trade License-এ থাকা দোকানের নামটি লিখুন" };
   }
   // Optional Level 2 document
   const docRaw = clean(b.doc_number, 30).replace(/[\s-]/g, "").toUpperCase();
@@ -329,8 +357,10 @@ export function validateVerification(b: VerifyInput, facebookLink: string):
     docHash = crypto.createHmac("sha256", key).update(docRaw).digest("hex");
     last4 = docRaw.slice(-4);
   }
+  const proofName = path === "facebook" ? fbPageName : tradeName;
+  const nameMatch = b.name ? shopNamesMatch(b.name, proofName) : true;
   return { path, name, docType, last4, docHash, photo, followers, bkash: bk,
-           tradeLicense, tradePhoto, hasDoc: !!docRaw };
+           tradeLicense, tradePhoto, hasDoc: !!docRaw, fbPageName, tradeName, nameMatch };
 }
 
 export async function customerFromToken(req: Request) {

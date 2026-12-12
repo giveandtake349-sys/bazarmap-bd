@@ -917,7 +917,7 @@ function AddStore({ onDone, flash, goAccount }: {
       delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false,
       open_time: "09:00", close_time: "22:00", open_days: "0,1,2,3,4,5,6", announcement: "",
       district_id: 0, verify_path: "facebook", verify_name: "", doc_type: "nid", doc_number: "", doc_photo: "",
-      fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0,
+      fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0, fb_page_name: "", trade_name: "",
       website: "", logo_url: "", cover_url: "",
     };
     try {
@@ -930,6 +930,7 @@ function AddStore({ onDone, flash, goAccount }: {
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [doneStore, setDoneStore] = useState<string>("");
+  const [doneMismatch, setDoneMismatch] = useState(false);
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
   const center = districtInfo(f.district);
   useEffect(() => {
@@ -974,8 +975,10 @@ function AddStore({ onDone, flash, goAccount }: {
       if (f.verify_path === "facebook") {
         if (!f.facebook.trim()) e.facebook = "Verification-এর জন্য Facebook Page link লাগবে (আগের step-এ দিন)";
         if (!(parseInt(toAsciiDigits(f.fb_followers)) >= 500)) e.fb_followers = "Page-এ কমপক্ষে ৫০০ followers থাকতে হবে";
-      } else if (!f.trade_license.trim() && !f.trade_photo) {
-        e.trade_license = "Trade License নম্বর অথবা ছবি দিন";
+        if (f.fb_page_name.trim().length < 2) e.fb_page_name = "Facebook Page-এর আসল নাম লিখুন — দোকানের নামের সাথে মিলতে হবে";
+      } else {
+        if (f.trade_name.trim().length < 2) e.trade_name = "Trade License-এর নাম লিখুন — দোকানের নামের সাথে মিলতে হবে";
+        if (!f.trade_license.trim() && !f.trade_photo) e.trade_license = "Trade License নম্বর অথবা ছবি দিন";
       }
       if (!isValidBdPhone(f.bkash)) e.bkash = "সঠিক bKash/Nagad নম্বর দিন";
     }
@@ -1003,7 +1006,7 @@ function AddStore({ onDone, flash, goAccount }: {
     setBusy(false);
     if (r.ok) {
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
-      setDoneStore(f.name); window.scrollTo({ top: 0 });
+      setDoneStore(f.name); setDoneMismatch(d.store?.verification_status === "name_mismatch"); window.scrollTo({ top: 0 });
     } else flash(false, d.error || "দোকান যোগ করা যায়নি, আবার চেষ্টা করুন।");
   }
 
@@ -1027,9 +1030,13 @@ function AddStore({ onDone, flash, goAccount }: {
       <div className="pad">
         <div className="card login-gate" style={{ marginTop: 26 }}>
           <div style={{ fontSize: 44 }}>🎉</div>
-          <h2 style={{ margin: "8px 0 6px", fontSize: 20 }}>দোকান জমা হয়েছে!</h2>
+          <h2 style={{ margin: "8px 0 6px", fontSize: 20 }}>{doneMismatch ? "⚠️ নাম মিলছে না" : "দোকান জমা হয়েছে!"}</h2>
           <p style={{ color: "#636366", fontSize: 13.5, lineHeight: 1.65, margin: 0 }}>
-            <b>{doneStore}</b> এখন verification-এর অপেক্ষায় (⏳ Pending)।<br />
+            {doneMismatch
+              ? <><b>দোকানের নাম আর Facebook Page / Trade License-এর নাম এক হতে হবে।</b><br />
+                  নাম না মিললে দোকান live হবে না ও পণ্য যোগ করা যাবে না। Dashboard থেকে
+                  নাম ঠিক করে আবার verification জমা দিন।<br /></>
+              : <><b>{doneStore}</b> এখন verification-এর অপেক্ষায় (⏳ Pending)।<br /></>}
             Admin আপনার Facebook Page / Trade License যাচাই করে approve করলেই
             দোকান map-এ live হবে আর অর্ডার আসতে শুরু করবে।<br />
             ততক্ষণে dashboard থেকে পণ্য যোগ করে রাখুন — approve হলেই সব একসাথে live হবে।
@@ -1122,7 +1129,7 @@ function AddStore({ onDone, flash, goAccount }: {
 
       {step === 3 && (<>
         <VerificationFields value={f} onChange={(patch) => setF((p: any) => ({ ...p, ...patch }))} />
-        {err("facebook")}{err("fb_followers")}{err("trade_license")}{err("bkash")}
+        {err("facebook")}{err("fb_page_name")}{err("fb_followers")}{err("trade_name")}{err("trade_license")}{err("bkash")}
         <p className="field-hint" style={{ lineHeight: 1.6 }}>
           NID/Passport সম্পূর্ণ optional — দিলে ⭐ Verified Pro badge পাবেন, না দিলেও
           Facebook Page (৫০০+ followers) অথবা Trade License দিয়েই দোকান live হবে।
@@ -1301,7 +1308,7 @@ function ResubmitVerify({ store, flash, reload }: {
   const [v, setV] = useState<any>({
     verify_path: store.verify_path || "facebook", verify_name: "", doc_type: "nid",
     doc_number: "", doc_photo: "", fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false,
-    facebook: store.facebook || "",
+    facebook: store.facebook || "", fb_page_name: store.fb_page_name || "", trade_name: store.trade_name || "",
   });
   async function submit() {
     const r = await fetch(`/api/stores/${store.id}`, {
@@ -1475,10 +1482,19 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
                   {s.verification_status !== "verified" && (
                     <div className={`notice ${s.verification_status === "rejected" ? "notice-err" : ""}`}
                       style={{ margin: "11px 0 0", background: s.verification_status === "rejected" ? undefined : "#FFF3D6", color: s.verification_status === "rejected" ? undefined : "#8A6100" }}>
-                      {s.verification_status === "rejected"
+                      {s.verification_status === "name_mismatch"
+                        ? <>⚠️ <b>দোকানের নাম আর Facebook Page / Trade License-এর নাম এক হতে হবে।</b>
+                            দোকান: "{s.name}" · {s.verify_path === "trade" ? `License: "${s.trade_name || "—"}"` : `Page: "${s.fb_page_name || "—"}"`} —
+                            নাম ঠিক করে আবার verification জমা দিন। নাম না মিললে দোকান live হবে না ও পণ্য যোগ করা যাবে না।</>
+                        : s.verification_status === "rejected"
                         ? <>❌ Verification rejected{s.reject_reason ? `: ${s.reject_reason}` : ""} — তথ্য ঠিক করে আবার জমা দিন।</>
                         : <>⏳ Verification pending — admin approve করলেই দোকান map-এ live হবে ও অর্ডার আসবে। ততক্ষণে পণ্য যোগ করে রাখুন।</>}
                       <ResubmitVerify store={s} flash={flash} reload={() => { loadMine(); reload(); }} />
+                    </div>
+                  )}
+                  {s.pending_name && (
+                    <div className="notice" style={{ margin: "11px 0 0", background: "#FFF3D6", color: "#8A6100" }}>
+                      ✏️ নতুন নাম "{s.pending_name}" admin approval-এর অপেক্ষায় — approve হলে নাম বদলাবে।
                     </div>
                   )}
                   {s.verification_status === "verified" && (
@@ -2208,13 +2224,13 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
                 </div>
               </>
             )}
-            {admin.stores.filter((s: any) => s.verification_status === "pending" && !s.is_demo).length > 0 && (
+            {admin.stores.filter((s: any) => (s.verification_status === "pending" || s.verification_status === "name_mismatch") && !s.is_demo).length > 0 && (
               <>
                 <h3 style={{ fontSize: 14.5, margin: "16px 0 8px" }}>
-                  🛡️ Verification queue ({bn(admin.stores.filter((s: any) => s.verification_status === "pending" && !s.is_demo).length)}টি pending)
+                  🛡️ Verification queue ({bn(admin.stores.filter((s: any) => (s.verification_status === "pending" || s.verification_status === "name_mismatch") && !s.is_demo).length)}টি pending)
                 </h3>
                 <div style={{ display: "grid", gap: 10 }}>
-                  {admin.stores.filter((s: any) => s.verification_status === "pending" && !s.is_demo).map((s: any) => (
+                  {admin.stores.filter((s: any) => (s.verification_status === "pending" || s.verification_status === "name_mismatch") && !s.is_demo).map((s: any) => (
                     <div key={s.id} className="card" style={{ background: "#FFF9E8", boxShadow: "none", padding: 12 }}>
                       <b>{s.name}</b>
                       <div style={{ color: "#636366", fontSize: 12.5, fontWeight: 600, lineHeight: 1.6, marginTop: 4 }}>
@@ -2222,6 +2238,12 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
                         {s.verify_path === "trade"
                           ? <>📄 Trade License: {s.trade_license || "(ছবি দেওয়া)"}</>
                           : <>📘 Facebook Page · claimed {bn(s.fb_followers)} followers</>}
+                        <br />
+                        <span style={{ display: "inline-block", marginTop: 4, padding: "7px 10px", borderRadius: 10,
+                          background: s.name_match === false ? "#FFECEC" : "#E6F7EC", color: s.name_match === false ? "#B00020" : "#14632E" }}>
+                          🏪 দোকান: <b>{s.name}</b> &nbsp;vs&nbsp; {s.verify_path === "trade" ? "📄 License" : "📘 Page"}: <b>{s.verify_path === "trade" ? (s.trade_name || "—") : (s.fb_page_name || "—")}</b>
+                          {" "}· {s.name_match === false ? "✕ নাম মিলছে না" : "✔ নাম মিলেছে"}
+                        </span>
                         {s.doc_last4 && <><br />⭐ Level 2 আবেদন: {s.doc_type === "passport" ? "Passport" : "NID"} · {s.verify_name} · শেষ ৪: ****{s.doc_last4}{s.doc_verified ? " · ✔ verified" : ""}</>}
                         {s.facebook && <><br /><a href={s.facebook} target="_blank" rel="noreferrer">{s.facebook}</a></>}
                         <br />Agreement: {s.agreement ? "✔ সম্মত" : "✕ নাই"}
@@ -2243,7 +2265,17 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
                         </div>
                       )}
                       <div style={{ display: "flex", gap: 7, marginTop: 10 }}>
-                        <button className="btn btn-wa btn-sm" onClick={() => act(s.id, "approve_verify")}>✔ Level 1 Approve — live করুন</button>
+                        {s.name_match === false ? (
+                          <button className="btn btn-sm" style={{ background: "#FFF3D6", color: "#8A6100" }} onClick={() => {
+                            const reason = prompt("নাম না মিললেও approve করবেন? কারণ লিখুন (যেমন: বাংলা বনাম English বানান):");
+                            if (reason) fetch("/api/admin", {
+                              method: "POST", headers: { "Content-Type": "application/json", "x-admin-key": adminKey },
+                              body: JSON.stringify({ store_id: s.id, action: "approve_verify_override", reason }),
+                            }).then(async (r) => { const d = await r.json().catch(() => ({})); flash(r.ok, r.ok ? "✔ Override approve হয়েছে" : d.error || "Approve করা যায়নি"); loadAdmin(); });
+                          }}>⚠️ Override approve (কারণসহ)</button>
+                        ) : (
+                          <button className="btn btn-wa btn-sm" onClick={() => act(s.id, "approve_verify")}>✔ Level 1 Approve — live করুন</button>
+                        )}
                         {s.doc_last4 && !s.doc_verified && (
                           <button className="btn btn-primary btn-sm" onClick={() => act(s.id, "approve_doc")}>⭐ Level 2 Doc Approve</button>
                         )}
@@ -2256,6 +2288,25 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
                             }).then(loadAdmin);
                           }
                         }}>✕ Reject</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {admin.stores.filter((s: any) => s.pending_name).length > 0 && (
+              <>
+                <h3 style={{ fontSize: 14.5, margin: "16px 0 8px" }}>✏️ নাম বদলের আবেদন</h3>
+                <div style={{ display: "grid", gap: 10 }}>
+                  {admin.stores.filter((s: any) => s.pending_name).map((s: any) => (
+                    <div key={s.id} className="card" style={{ background: "#FFF9E8", boxShadow: "none", padding: 12 }}>
+                      <b>{s.name}</b> → <b>{s.pending_name}</b>
+                      <div style={{ color: "#636366", fontSize: 12.5, fontWeight: 600, marginTop: 4 }}>
+                        {s.verify_path === "trade" ? `License: ${s.trade_name || "—"}` : `Page: ${s.fb_page_name || "—"}`} · নতুন নাম মিলছে না বলেই approval লাগছে
+                      </div>
+                      <div style={{ display: "flex", gap: 7, marginTop: 9 }}>
+                        <button className="btn btn-wa btn-sm" onClick={() => act(s.id, "approve_rename")}>✔ নাম বদল approve</button>
+                        <button className="btn btn-danger btn-sm" onClick={() => act(s.id, "reject_rename")}>✕ Reject</button>
                       </div>
                     </div>
                   ))}

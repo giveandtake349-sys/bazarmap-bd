@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, canManageStore, liveFields, validTime, cleanOpenDays } from "@/lib/db";
+import { pool, ensureDb, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, canManageStore, liveFields, validTime, cleanOpenDays, shopNamesMatch, normBdPhone } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -52,14 +52,31 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   await ensureDb();
   const { id } = await ctx.params;
   const sid = parseInt(id);
-  if (!(await ownStore(req, sid))) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  const curStore = await ownStore(req, sid);
+  if (!curStore) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const b = await req.json().catch(() => ({}));
   const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
   const fields: string[] = []; const vals: any[] = [];
   const map: Record<string, [string, number]> = {
-    name: ["name", 80], area: ["area", 80], description: ["description", 500],
+    area: ["area", 80], description: ["description", 500],
     hours: ["hours", 60], delivery_area: ["delivery_area", 80], facebook: ["facebook", 200],
   };
+  let renameNotice = "";
+  if (b.name !== undefined && clean(b.name, 80) && clean(b.name, 80) !== curStore.name) {
+    const newName = clean(b.name, 80);
+    const proof = curStore.verify_path === "trade" ? curStore.trade_name : curStore.fb_page_name;
+    if (curStore.verification_status === "verified" && proof && !shopNamesMatch(newName, proof)) {
+      // Safer: public name changes only after admin re-approval.
+      vals.push(newName); fields.push(`pending_name=$${vals.length}`);
+      renameNotice = "নতুন নামটি Facebook Page / Trade License-এর নামের সাথে মিলছে না — admin approve করলে নাম বদলাবে, ততক্ষণ পুরনো নামই দেখাবে।";
+    } else {
+      vals.push(newName); fields.push(`name=$${vals.length}`);
+      if (proof) { vals.push(shopNamesMatch(newName, proof)); fields.push(`name_match=$${vals.length}`); }
+      if (curStore.verification_status === "name_mismatch" && proof && shopNamesMatch(newName, proof)) {
+        vals.push("pending"); fields.push(`verification_status=$${vals.length}`);
+      }
+    }
+  }
   if (b.category !== undefined && CATEGORIES.includes(b.category)) { vals.push(b.category); fields.push(`category=$${vals.length}`); }
   if (b.type !== undefined && TYPES.includes(b.type)) { vals.push(b.type); fields.push(`type=$${vals.length}`); }
   if (b.district !== undefined || b.district_id !== undefined) {
@@ -69,11 +86,9 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     vals.push(dRow.id); fields.push(`district_id=$${vals.length}`);
   }
   if (b.whatsapp !== undefined) {
-    const wa = clean(b.whatsapp, 20).replace(/[^\d]/g, "");
-    if (!/^8801[3-9]\d{8}$/.test(wa) && !/^01[3-9]\d{8}$/.test(wa)) {
-      return NextResponse.json({ error: "সঠিক WhatsApp নম্বর দিন" }, { status: 400 });
-    }
-    vals.push(wa.startsWith("880") ? wa : "88" + wa); fields.push(`whatsapp=$${vals.length}`);
+    const wa = normBdPhone(b.whatsapp);
+    if (!wa) return NextResponse.json({ error: "সঠিক WhatsApp নম্বর দিন" }, { status: 400 });
+    vals.push(wa); fields.push(`whatsapp=$${vals.length}`);
   }
   for (const k of ["logo_url", "cover_url"]) {
     if (b[k] !== undefined) {
@@ -118,15 +133,18 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     else fields.push(`live_until=NULL`);
   }
   if (b.verify_path !== undefined) {
-    const cur = (await pool().query("SELECT facebook FROM stores WHERE id=$1", [sid])).rows[0];
-    const ver = validateVerification(b, clean(b.facebook ?? cur?.facebook ?? "", 200));
+    const ver = validateVerification(
+      { ...b, name: clean(b.name, 80) || curStore.name },
+      clean(b.facebook ?? curStore.facebook ?? "", 200));
     if ("error" in ver) return NextResponse.json({ error: ver.error }, { status: 400 });
     const pairs: [string, any][] = [
-      ["verification_status", "pending"], ["verify_path", ver.path], ["verify_name", ver.name],
+      ["verification_status", ver.nameMatch ? "pending" : "name_mismatch"], ["verify_path", ver.path], ["verify_name", ver.name],
       ["doc_type", ver.docType], ["doc_last4", ver.last4], ["doc_hash", ver.docHash],
       ["doc_photo", ver.photo], ["fb_followers", ver.followers], ["bkash", ver.bkash],
       ["agreement", true], ["reject_reason", ""], ["trade_license", ver.tradeLicense], ["trade_photo", ver.tradePhoto],
+      ["fb_page_name", ver.fbPageName], ["trade_name", ver.tradeName], ["name_match", ver.nameMatch],
     ];
+    if (b.facebook !== undefined) pairs.push(["facebook", clean(b.facebook, 200)]);
     for (const [col, v] of pairs) { vals.push(v); fields.push(`${col}=$${vals.length}`); }
   }
   if (!fields.length) return NextResponse.json({ ok: true });
@@ -134,7 +152,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const upd = await pool().query(
     `UPDATE stores SET ${fields.join(",")}, updated_at=now() WHERE id=$${vals.length} RETURNING *`, vals);
   const r = upd.rows[0];
-  return NextResponse.json({ ok: true, store: { id: r.id, ...liveFields(r) } });
+  return NextResponse.json({ ok: true, notice: renameNotice || undefined, store: { id: r.id, name: r.name, pending_name: r.pending_name, verification_status: r.verification_status, name_match: r.name_match, ...liveFields(r) } });
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {

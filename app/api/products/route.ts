@@ -42,6 +42,12 @@ export async function POST(req: Request) {
   if (!(await canManageStore(req, rows[0]))) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
+  if (rows[0].verification_status === "name_mismatch" || rows[0].name_match === false) {
+    return NextResponse.json({ error: "দোকানের নাম আর Facebook Page / Trade License-এর নাম এক হতে হবে — নাম ঠিক করে আবার verification জমা দিন, তারপর পণ্য যোগ করতে পারবেন।", code: "name_mismatch" }, { status: 403 });
+  }
+  if (rows[0].verification_status === "rejected") {
+    return NextResponse.json({ error: "Verification rejected — তথ্য ঠিক করে আবার জমা দিন, approve হলে পণ্য যোগ করতে পারবেন।", code: "rejected" }, { status: 403 });
+  }
   if (!(await rateLimit(clientIp(req), "create_product", 30))) {
     return NextResponse.json({ error: "অনেক বেশি চেষ্টা — পরে আবার চেষ্টা করুন" }, { status: 429 });
   }

@@ -194,6 +194,8 @@ export function VerificationFields({ value, onChange }: { value: any; onChange: 
       <b style={{ fontSize: 14.5 }}>🛡️ Seller Verification *</b>
       <div style={{ fontSize: 12.5, color: "#636366", fontWeight: 600, margin: "4px 0 11px", lineHeight: 1.55 }}>
         <b>Level 1</b> (দোকান live হতে): WhatsApp + Facebook Page (৫০০+ followers) অথবা Trade License।
+        <b> দোকানের নাম আর Facebook Page / Trade License-এর নাম এক হতে হবে</b> — না মিললে
+        দোকান live হবে না ও পণ্য যোগ করা যাবে না।
         তথ্য শুধু verification-এর জন্য, publicly দেখানো হবে না। Admin approve করলেই দোকান map-এ live হবে।
       </div>
       <div className="seg" style={{ marginBottom: 11 }}>
@@ -208,12 +210,20 @@ export function VerificationFields({ value, onChange }: { value: any; onChange: 
             উপরে দেওয়া Facebook Page link-টি admin manually check করবেন।
             Page-এ কমপক্ষে <b>৫০০ followers</b> থাকতে হবে।
           </div>
+          <div className="field"><label>Facebook Page-এর আসল নাম * (Page-এ যেভাবে দেখায়)</label>
+            <input placeholder="যেমন: রহিম ফ্যাশন হাউস" value={value.fb_page_name || ""}
+              onChange={(e) => onChange({ fb_page_name: e.target.value })} />
+            <div className="field-hint">দোকানের নামের সাথে এই নাম মিলতে হবে।</div></div>
           <div className="field"><label>Page-এর followers সংখ্যা *</label>
             <input inputMode="numeric" placeholder="যেমন: 2500" value={value.fb_followers || ""}
               onChange={(e) => onChange({ fb_followers: toAsciiDigits(e.target.value).replace(/[^\d]/g, "") })} /></div>
         </>
       ) : (
         <>
+          <div className="field"><label>Trade License-এ থাকা দোকানের নাম *</label>
+            <input placeholder="License-এ যেভাবে লেখা আছে" value={value.trade_name || ""}
+              onChange={(e) => onChange({ trade_name: e.target.value })} />
+            <div className="field-hint">দোকানের নামের সাথে এই নাম মিলতে হবে।</div></div>
           <div className="field"><label>Trade License নম্বর *</label>
             <input placeholder="যেমন: TRAD/DNCC/012345/2026" value={value.trade_license || ""}
               onChange={(e) => onChange({ trade_license: e.target.value })} /></div>

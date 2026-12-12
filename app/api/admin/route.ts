@@ -31,7 +31,7 @@ export async function GET(req: Request) {
      FROM districts d LEFT JOIN stores s ON s.district_id=d.id
      GROUP BY d.id ORDER BY stores DESC, d.name_bn`)).rows;
   const stores = (await p.query(
-    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.facebook,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,s.verification_status,s.verify_path,s.verify_name,s.doc_type,s.doc_last4,s.doc_photo,s.fb_followers,s.bkash,s.agreement,s.reject_reason,s.verification_level,s.doc_verified,s.trade_license,s.trade_photo,
+    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.facebook,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,s.verification_status,s.verify_path,s.verify_name,s.doc_type,s.doc_last4,s.doc_photo,s.fb_followers,s.bkash,s.agreement,s.reject_reason,s.verification_level,s.doc_verified,s.trade_license,s.trade_photo,s.fb_page_name,s.trade_name,s.name_match,s.pending_name,
      (SELECT COUNT(*)::int FROM orders WHERE store_id=s.id) order_count,
      (SELECT COUNT(*)::int FROM reports WHERE store_id=s.id) report_count,
      (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count
@@ -55,11 +55,30 @@ export async function POST(req: Request) {
     await pool().query("DELETE FROM customer_sessions WHERE customer_id=$1", [r.rows[0].id]);
     return NextResponse.json({ ok: true });
   }
-  if (b.action === "approve_verify") {
-    // Level 1 approval: store goes live. Verified badge only if doc already verified.
+  if (b.action === "approve_verify" || b.action === "approve_verify_override") {
+    const cur = (await pool().query("SELECT name,fb_page_name,trade_name,name_match,verify_path FROM stores WHERE id=$1", [sid])).rows[0];
+    if (!cur) return NextResponse.json({ error: "দোকান পাওয়া যায়নি" }, { status: 404 });
+    if (cur.name_match === false && b.action !== "approve_verify_override") {
+      return NextResponse.json({ error: `নাম মিলছে না: দোকান "${cur.name}" vs ${cur.verify_path === "trade" ? "Trade License" : "Facebook Page"} "${cur.verify_path === "trade" ? cur.trade_name : cur.fb_page_name}" — seller-কে নাম ঠিক করতে বলুন, অথবা যুক্তিসংগত হলে override approve করুন।`, code: "name_mismatch" }, { status: 400 });
+    }
+    const reason = String(b.reason ?? "").trim().slice(0, 300);
+    if (b.action === "approve_verify_override" && reason.length < 3) {
+      return NextResponse.json({ error: "Override approve-এর কারণ লিখুন (যেমন: বাংলা বনাম English বানান)" }, { status: 400 });
+    }
     await pool().query(
       `UPDATE stores SET verification_status='verified', verification_level=GREATEST(verification_level,1),
-       verified=doc_verified, hidden=FALSE, reject_reason='' WHERE id=$1`, [sid]);
+       verified=doc_verified, hidden=FALSE, name_match=TRUE,
+       reject_reason=$2 WHERE id=$1`,
+      [sid, b.action === "approve_verify_override" ? `Admin override: ${reason}` : ""]);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "approve_rename" || b.action === "reject_rename") {
+    if (b.action === "approve_rename") {
+      await pool().query(
+        "UPDATE stores SET name=pending_name, pending_name='', name_match=TRUE WHERE id=$1 AND pending_name<>''", [sid]);
+    } else {
+      await pool().query("UPDATE stores SET pending_name='' WHERE id=$1", [sid]);
+    }
     return NextResponse.json({ ok: true });
   }
   if (b.action === "approve_doc") {

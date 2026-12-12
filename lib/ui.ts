@@ -11,6 +11,7 @@ export type Store = {
   order_count?: number;
   delivery_same?: number; delivery_other?: number; free_above?: number; advance_required?: boolean;
   verification_status?: string; verify_path?: string; reject_reason?: string;
+  fb_page_name?: string; trade_name?: string; name_match?: boolean; pending_name?: string;
   verification_level?: number; doc_verified?: boolean; district_id?: number | null;
   open_time?: string; close_time?: string; open_days?: string; announcement?: string;
   live_until?: string | null; open_now?: boolean; is_live?: boolean; follower_count?: number;
