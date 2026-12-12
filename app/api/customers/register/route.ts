@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, rateLimit, clientIp, normBdPhone, resolveDistrict, pinHash, createSession, claimDeviceData } from "@/lib/db";
+import { pool, ensureDb, rateLimit, clientIp, normBdPhone, toAsciiDigits, resolveDistrict, pinHash, createSession, claimDeviceData } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   }
   const phone = normBdPhone(b.phone);
   const name = String(b.name ?? "").trim().slice(0, 60);
-  const pin = String(b.pin ?? "");
+  const pin = toAsciiDigits(b.pin ?? "");
   const role = b.role === "seller" ? "seller" : "customer";
   const address = String(b.address ?? "").trim().slice(0, 200);
   if (!phone) return NextResponse.json({ error: "সঠিক WhatsApp নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   const districtRow = await resolveDistrict(b.district_id, b.district || "ঢাকা");
   if (!districtRow) return NextResponse.json({ error: "সঠিক জেলা বেছে নিন (৬৪ জেলার তালিকা থেকে)" }, { status: 400 });
   if (!/^\d{4}$/.test(pin)) return NextResponse.json({ error: "৪ সংখ্যার PIN দিন" }, { status: 400 });
-  if (b.pin_confirm !== undefined && String(b.pin_confirm) !== pin) {
+  if (b.pin_confirm !== undefined && toAsciiDigits(b.pin_confirm) !== pin) {
     return NextResponse.json({ error: "দুইবার দেওয়া PIN মিলছে না — আবার দিন" }, { status: 400 });
   }
   if (!b.agreement) return NextResponse.json({ error: "শর্তে সম্মতি দিয়ে tick দিন" }, { status: 400 });

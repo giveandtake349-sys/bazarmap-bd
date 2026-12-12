@@ -249,3 +249,13 @@ export function authHeaders(json = false): Record<string, string> {
   if (json) h["Content-Type"] = "application/json";
   return h;
 }
+
+// Bangla digits -> ASCII (users type ০১৭... on Bangla keyboards)
+export const toAsciiDigits = (v: any) =>
+  String(v ?? "").replace(/[০-৯]/g, (c) => String("০১২৩৪৫৬৭৮৯".indexOf(c)));
+export const cleanPhoneInput = (v: any) => toAsciiDigits(v).replace(/[^\d+]/g, "").slice(0, 14);
+export const isValidBdPhone = (v: any) => {
+  let d = toAsciiDigits(v).replace(/[^\d]/g, "");
+  if (/^1[3-9]\d{8}$/.test(d)) d = "0" + d;
+  return /^8801[3-9]\d{8}$/.test(d) || /^01[3-9]\d{8}$/.test(d);
+};

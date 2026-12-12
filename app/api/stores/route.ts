@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, customerFromToken, claimDeviceData, liveFields, validTime, cleanOpenDays } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, customerFromToken, claimDeviceData, liveFields, normBdPhone, validTime, cleanOpenDays } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 const storeOut = (r: any) => ({
-  id: r.id, name: r.name, type: r.type, category: r.category, district: r.district, area: r.area,
+  id: r.id, name: r.name, type: r.type, category: r.category, district: r.district, area: r.area, address: r.address ?? '', email: r.email ?? '',
   whatsapp: r.whatsapp, facebook: r.facebook, description: r.description, hours: r.hours,
   delivery_area: r.delivery_area, delivery_charge: r.delivery_charge,
   lat: r.lat, lng: r.lng, color: r.color, verified: r.verified, featured: r.featured,
@@ -76,12 +76,12 @@ export async function POST(req: Request) {
   const districtRow = await resolveDistrict(b.district_id, b.district);
   const district = districtRow?.name_bn ?? "";
   const area = clean(b.area, 80);
-  const whatsapp = clean(b.whatsapp, 20).replace(/[^\d]/g, "");
+  const whatsapp = normBdPhone(b.whatsapp);
   const facebook = clean(b.facebook, 200);
   const lat = Number(b.lat), lng = Number(b.lng);
   if (name.length < 3) return NextResponse.json({ error: "দোকানের নাম দিন" }, { status: 400 });
   if (!type || !category || !districtRow) return NextResponse.json({ error: "সঠিক জেলা বেছে নিন (64 জেলার তালিকা থেকে)" }, { status: 400 });
-  if (!/^8801[3-9]\d{8}$/.test(whatsapp) && !/^01[3-9]\d{8}$/.test(whatsapp)) {
+  if (!whatsapp) {
     return NextResponse.json({ error: "সঠিক WhatsApp নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
   }
   if (!(lat > 20.4 && lat < 26.8 && lng > 87.9 && lng < 92.8)) {
@@ -90,7 +90,7 @@ export async function POST(req: Request) {
   if (facebook && !/^https:\/\/(www\.)?(facebook\.com|fb\.com)\//.test(facebook)) {
     return NextResponse.json({ error: "Facebook page link ঠিকমতো দিন" }, { status: 400 });
   }
-  const wa = whatsapp.startsWith("880") ? whatsapp : "88" + whatsapp;
+  const wa = whatsapp;
   const ver = validateVerification(b, facebook);
   if ("error" in ver) return NextResponse.json({ error: ver.error }, { status: 400 });
   const logo = String(b.logo_url ?? ""); const cover = String(b.cover_url ?? "");
@@ -108,15 +108,15 @@ export async function POST(req: Request) {
   const colors = ["#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE", "#FF2D55", "#30B0C7", "#5856D6"];
   const color = colors[Math.floor(Math.random() * colors.length)];
   const { rows } = await pool().query(
-    `INSERT INTO stores (name,type,category,district,area,whatsapp,facebook,description,hours,delivery_area,delivery_charge,lat,lng,color,owner_hash,logo_url,cover_url,delivery_same,delivery_other,free_above,advance_required,seller_id,verification_status,verify_path,verify_name,doc_type,doc_last4,doc_hash,doc_photo,fb_followers,bkash,agreement,trade_license,trade_photo,district_id,open_time,close_time,open_days,announcement)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,'pending',$23,$24,$25,$26,$27,$28,$29,$30,TRUE,$31,$32,$33,$34,$35,$36,$37) RETURNING *`,
+    `INSERT INTO stores (name,type,category,district,area,whatsapp,facebook,description,hours,delivery_area,delivery_charge,lat,lng,color,owner_hash,logo_url,cover_url,delivery_same,delivery_other,free_above,advance_required,seller_id,verification_status,verify_path,verify_name,doc_type,doc_last4,doc_hash,doc_photo,fb_followers,bkash,agreement,trade_license,trade_photo,district_id,open_time,close_time,open_days,announcement,address,email)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,'pending',$23,$24,$25,$26,$27,$28,$29,$30,TRUE,$31,$32,$33,$34,$35,$36,$37,$38,$39) RETURNING *`,
     [name, type, category, district, area, wa, facebook, clean(b.description, 500),
      clean(b.hours, 60) || "সকাল ৯টা – রাত ১০টা", clean(b.delivery_area, 80),
      Math.max(0, Math.min(1000, parseInt(b.delivery_charge) || 60)), lat, lng, color, hash(owner), logo, cover,
      Math.max(0, Math.min(1000, Number.isFinite(parseInt(b.delivery_same)) ? parseInt(b.delivery_same) : 60)),
      Math.max(0, Math.min(2000, Number.isFinite(parseInt(b.delivery_other)) ? parseInt(b.delivery_other) : 120)),
      Math.max(0, Math.min(100000, Number.isFinite(parseInt(b.free_above)) ? parseInt(b.free_above) : 1000)),
-     !!b.advance_required, seller.id, ver.path, ver.name, ver.docType, ver.last4, ver.docHash, ver.photo, ver.followers, ver.bkash, ver.tradeLicense, ver.tradePhoto, districtRow.id, openTime, closeTime, openDays, announcement]
+     !!b.advance_required, seller.id, ver.path, ver.name, ver.docType, ver.last4, ver.docHash, ver.photo, ver.followers, ver.bkash, ver.tradeLicense, ver.tradePhoto, districtRow.id, openTime, closeTime, openDays, announcement, clean(b.address, 200), clean(b.email, 120)]
   );
   return NextResponse.json({ store: storeOut(rows[0]) }, { status: 201 });
 }

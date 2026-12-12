@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Product, bn, taka, CAT_EMOJI, compressImage, DIVISIONS } from "@/lib/ui";
+import { Product, bn, taka, CAT_EMOJI, compressImage, DIVISIONS, cleanPhoneInput, toAsciiDigits } from "@/lib/ui";
 
 // Shop profile logo (round) — real uploaded logo, else colored initial avatar.
 export function ShopLogo({ name, logo, color, size = 48, radius }: {
@@ -210,7 +210,7 @@ export function VerificationFields({ value, onChange }: { value: any; onChange: 
           </div>
           <div className="field"><label>Page-এর followers সংখ্যা *</label>
             <input inputMode="numeric" placeholder="যেমন: 2500" value={value.fb_followers || ""}
-              onChange={(e) => onChange({ fb_followers: e.target.value })} /></div>
+              onChange={(e) => onChange({ fb_followers: toAsciiDigits(e.target.value).replace(/[^\d]/g, "") })} /></div>
         </>
       ) : (
         <>
@@ -223,7 +223,7 @@ export function VerificationFields({ value, onChange }: { value: any; onChange: 
       )}
       <div className="field"><label>bKash / Nagad নম্বর * (payment-এর জন্য)</label>
         <input placeholder="01XXXXXXXXX" inputMode="tel" value={value.bkash || ""}
-          onChange={(e) => onChange({ bkash: e.target.value })} /></div>
+          onChange={(e) => onChange({ bkash: cleanPhoneInput(e.target.value) })} /></div>
 
       <div style={{ borderTop: ".5px solid #E5E5EA", paddingTop: 11, marginTop: 4 }}>
         <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 13.5, fontWeight: 700, cursor: "pointer", lineHeight: 1.5 }}>

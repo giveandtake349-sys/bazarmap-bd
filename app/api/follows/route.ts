@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   await ensureDb();
   const token = req.headers.get("x-owner-token") || "";
   const customer = await customerFromToken(req);
-  if (!token && !customer) return NextResponse.json({ store_ids: [], stores: [] });
+  if (!customer) return NextResponse.json({ store_ids: [], stores: [], guest: true });
   if (customer && token) await claimDeviceData(customer.id, token);
   const p = pool(); const h = token ? hash(token) : "";
   const rows = (await p.query(
@@ -47,7 +47,9 @@ export async function POST(req: Request) {
   if (!id) return NextResponse.json({ error: "store required" }, { status: 400 });
   const p = pool(); const h = hash(token);
   const customer = await customerFromToken(req);
-  if (customer) await claimDeviceData(customer.id, token);
+  if (!customer) return NextResponse.json(
+    { error: "দোকান follow করতে login করুন", code: "login_required" }, { status: 401 });
+  await claimDeviceData(customer.id, token);
   const del = await p.query(
     `DELETE FROM shop_follows WHERE store_id=$2
        AND (device_hash=$1 OR ($3::int IS NOT NULL AND customer_id=$3)) RETURNING id`,

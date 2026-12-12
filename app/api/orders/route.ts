@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge, customerFromToken, resolveDistrict } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, DISTRICTS, DELIVERY_METHODS, deliveryCharge, customerFromToken, resolveDistrict, normBdPhone } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
@@ -15,11 +15,11 @@ export async function POST(req: Request) {
   const productId = parseInt(b.product_id);
   const qty = Math.max(1, Math.min(99, parseInt(b.qty) || 1));
   const customer = clean(b.customer_name, 60);
-  const phone = clean(b.phone, 20).replace(/[^\d]/g, "");
+  const phone = normBdPhone(b.phone);
   const address = clean(b.address, 200);
   if (!productId) return NextResponse.json({ error: "পণ্য বেছে নিন" }, { status: 400 });
   if (customer.length < 2) return NextResponse.json({ error: "আপনার নাম দিন" }, { status: 400 });
-  if (!/^8801[3-9]\d{8}$/.test(phone) && !/^01[3-9]\d{8}$/.test(phone)) {
+  if (!phone) {
     return NextResponse.json({ error: "সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
   }
   const method = DELIVERY_METHODS.includes(b.delivery_method) ? b.delivery_method : "courier";
@@ -57,7 +57,7 @@ export async function POST(req: Request) {
     { district: prod.sdistrict, delivery_same: prod.delivery_same, delivery_other: prod.delivery_other, free_above: prod.free_above },
     method, district || prod.sdistrict, prod.price * qty);
   const total = prod.price * qty + charge;
-  const wa = phone.startsWith("880") ? phone : "88" + phone;
+  const wa = phone;
   const account = await customerFromToken(req);
   const orderCode = "BM-" + Math.random().toString(36).slice(2, 8).toUpperCase();
   const ins = await p.query(
@@ -96,9 +96,16 @@ export async function GET(req: Request) {
        ORDER BY o.created_at DESC LIMIT 200`, [token ? hash(token) : "", customer?.id ?? null]);
     return NextResponse.json({ orders: rows });
   }
+  // Daraz-style gating: buyer order list requires login. Guests track by
+  // order code + phone only (POST /api/orders/track).
+  if (!customer) {
+    return NextResponse.json(
+      { orders: [], error: "অর্ডার দেখতে login করুন", code: "login_required" }, { status: 401 });
+  }
   const { rows } = await p.query(
     `SELECT o.*, s.name AS store_name, s.whatsapp AS store_whatsapp
      FROM orders o JOIN stores s ON s.id=o.store_id
-     WHERE o.buyer_hash=$1 ORDER BY o.created_at DESC LIMIT 100`, [hash(token)]);
+     WHERE o.customer_id=$1 OR o.phone=$2 ORDER BY o.created_at DESC LIMIT 100`,
+    [customer.id, customer.phone]);
   return NextResponse.json({ orders: rows });
 }

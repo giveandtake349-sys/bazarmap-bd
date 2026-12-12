@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import {
   Product, Review, bn, taka, CAT_EMOJI, CAT_BN, ownerToken, calcDelivery, DIVISIONS,
-  DELIVERY_METHOD_BN, savedCustomer, loadCart, saveCart, productImages, stars,
+  DELIVERY_METHOD_BN, savedCustomer, cleanPhoneInput, loadCart, saveCart, productImages, stars,
 } from "@/lib/ui";
 import { ProductCard, HeartBtn, ShopLogo } from "@/components/Widgets";
 
@@ -305,12 +305,17 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
                   })}
                 </div>
               </div>
+              <div className="verify-info-box" style={{ marginBottom: 12 }}>
+                {savedCustomer()
+                  ? <>✔ <b>{savedCustomer()!.customer.name}</b> হিসেবে login করা — অর্ডার account-এ save হবে।</>
+                  : <>👤 Guest অর্ডার — account লাগবে না, শেষে <b>order code</b> দিয়ে tracking করা যাবে।</>}
+              </div>
               <div className="field"><label>আপনার নাম *</label>
                 <input placeholder="যেমন: রহিম উদ্দিন" value={form.customer_name}
                   onChange={(e) => setForm({ ...form, customer_name: e.target.value })} /></div>
               <div className="field"><label>মোবাইল নম্বর *</label>
                 <input placeholder="01XXXXXXXXX" inputMode="tel" value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
+                  onChange={(e) => setForm({ ...form, phone: cleanPhoneInput(e.target.value) })} /></div>
               {method !== "pickup" && (
                 <div className="field"><label>ডেলিভারির ঠিকানা *</label>
                   <textarea rows={2} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, জেলা" value={form.address}

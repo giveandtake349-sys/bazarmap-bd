@@ -6,7 +6,7 @@ import ProductSheet from "@/components/ProductSheet";
 import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields, ShopLogo } from "@/components/Widgets";
 import {
   Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
-  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, isLiveNow, parseIntent, DAY_BN, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, loadCart, saveCart, CartItem, calcDelivery,
+  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, isLiveNow, parseIntent, DAY_BN, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, toAsciiDigits, cleanPhoneInput, isValidBdPhone, loadCart, saveCart, CartItem, calcDelivery,
 } from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
@@ -72,7 +72,12 @@ export default function Home() {
     } catch { /* ignore */ }
   }
   useEffect(() => { load(); loadFavs(); loadFollows(); }, []);
+  function needLogin(what: string) {
+    flash(false, `${what} login করে করুন — Account tab থেকে ১ মিনিটে account খুলুন।`);
+    setTab("more"); window.scrollTo({ top: 0 });
+  }
   async function toggleFollow(id: number) {
+    if (!savedCustomer()) { needLogin("দোকান follow করতে"); return; }
     setFollowed((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
     try {
       const r = await fetch("/api/follows", {
@@ -85,6 +90,7 @@ export default function Home() {
   }
 
   async function toggleFav(kind: "store" | "product", id: number) {
+    if (!savedCustomer()) { needLogin("পছন্দের তালিকায় রাখতে"); return; }
     const set = kind === "store" ? setFavStores : setFavProducts;
     set((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
     try {
@@ -411,7 +417,7 @@ export default function Home() {
           </div>
 
           <div className="map-card">
-            <MapView stores={filtered} selected={selected?.id ?? null} onSelect={setSelected} height="185px" focus={focus} />
+            <MapView stores={filtered} selected={selected?.id ?? null} onSelect={setSelected} height="185px" focus={focus} compact />
             <button className="map-big-btn" onClick={() => setTab("map")}>🗺️ বড় Map দেখুন</button>
           </div>
 
@@ -596,7 +602,7 @@ export default function Home() {
       )}
 
       {tab === "add" && <AddStore goAccount={() => setTab("more")} onDone={() => { load(); flash(true, "🎉 দোকান জমা হয়েছে! Verification approve হলেই map-এ live হবে। ততক্ষণে পণ্য যোগ করে রাখুন।"); setTab("mine"); }} flash={flash} />}
-      {tab === "mine" && <MyStores onSelect={setSelected} flash={flash} reload={load} goAdd={() => setTab("add")} />}
+      {tab === "mine" && <MyStores onSelect={setSelected} flash={flash} reload={load} goAdd={() => setTab("add")} goAccount={() => setTab("more")} />}
       {tab === "more" && (
         <More flash={flash} favStores={favStores} favProducts={favProducts}
           onToggleFav={toggleFav} onSelectStore={setSelected} onSelectProduct={viewProduct}
@@ -816,6 +822,11 @@ function CartDrawer({ cart, setCart, onClose, flash, onOpenProduct }: {
           {cart.length > 0 && (
             <div className="card" style={{ marginTop: 16 }}>
               <h3 style={{ margin: "0 0 11px", fontSize: 16 }}>Checkout</h3>
+              <div className="verify-info-box" style={{ marginBottom: 12 }}>
+                {savedCustomer()
+                  ? <>✔ <b>{savedCustomer()!.customer.name}</b> হিসেবে login করা আছেন — অর্ডার আপনার account-এ save হবে।</>
+                  : <>👤 Guest হিসেবে অর্ডার করছেন — account লাগবে না। অর্ডার শেষে <b>order code</b> পাবেন, সেটা দিয়ে tracking করা যাবে। Account থাকলে Account tab থেকে login করলে ঠিকানা auto আসবে।</>}
+              </div>
               <div className="field"><label>ডেলিভারির ধরন</label>
                 <div className="seg">
                   <button className={method === "courier" ? "active" : ""} onClick={() => setMethod("courier")}>🚚 কুরিয়ার</button>
@@ -827,7 +838,7 @@ function CartDrawer({ cart, setCart, onClose, flash, onOpenProduct }: {
                 <input value={form.customer_name} onChange={(e) => setForm({ ...form, customer_name: e.target.value })} /></div>
               <div className="field"><label>মোবাইল নম্বর *</label>
                 <input placeholder="01XXXXXXXXX" inputMode="tel" value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
+                  onChange={(e) => setForm({ ...form, phone: cleanPhoneInput(e.target.value) })} /></div>
               {method !== "pickup" && (
                 <>
                   <div className="field"><label>আপনার জেলা *</label>
@@ -898,39 +909,102 @@ function AddStore({ onDone, flash, goAccount }: {
   onDone: () => void; flash: (ok: boolean, t: string) => void; goAccount: () => void;
 }) {
   const account = savedCustomer();
-  const [f, setF] = useState({
-    name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", whatsapp: "",
-    facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ",
-    delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false,
-    open_time: "09:00", close_time: "22:00", open_days: "0,1,2,3,4,5,6", announcement: "",
-    district_id: 0, verify_path: "facebook", verify_name: "", doc_type: "nid", doc_number: "", doc_photo: "", fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0, website: "", logo_url: "", cover_url: "",
+  const DRAFT_KEY = "bm_store_draft";
+  const [f, setF] = useState<any>(() => {
+    const base = {
+      name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", address: "", email: "",
+      whatsapp: "", facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ",
+      delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false,
+      open_time: "09:00", close_time: "22:00", open_days: "0,1,2,3,4,5,6", announcement: "",
+      district_id: 0, verify_path: "facebook", verify_name: "", doc_type: "nid", doc_number: "", doc_photo: "",
+      fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0,
+      website: "", logo_url: "", cover_url: "",
+    };
+    try {
+      const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      if (draft && typeof draft === "object") return { ...base, ...draft, website: "" };
+    } catch { /* ignore */ }
+    return base;
   });
+  const [step, setStep] = useState(0);
+  const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+  const [doneStore, setDoneStore] = useState<string>("");
+  const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
   const center = districtInfo(f.district);
   useEffect(() => {
     const acc = savedCustomer();
-    if (acc) setF((p) => ({
+    if (acc) setF((p: any) => ({
       ...p,
       whatsapp: p.whatsapp || acc.customer.phone.replace(/^88/, ""),
       bkash: p.bkash || acc.customer.phone.replace(/^88/, ""),
-      district: acc.customer.district || p.district,
-      district_id: acc.customer.district_id || p.district_id,
+      district: p.district === "ঢাকা" && acc.customer.district ? acc.customer.district : p.district,
+      district_id: p.district_id || acc.customer.district_id || 0,
     }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Draft auto-save (images excluded to keep localStorage small)
+  useEffect(() => {
+    try {
+      const { logo_url, cover_url, doc_photo, trade_photo, ...rest } = f;
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(rest));
+    } catch { /* ignore */ }
+  }, [f]);
 
+  const STEPS = ["দোকানের তথ্য", "ঠিকানা ও Map pin", "যোগাযোগ ও সময়", "Verification", "Payment ও Delivery", "Review ও জমা"];
+  function validateStep(n: number): boolean {
+    const e: Record<string, string> = {};
+    if (n === 0) {
+      if (f.name.trim().length < 3) e.name = "দোকানের নাম দিন (কমপক্ষে ৩ অক্ষর)";
+      if (!f.category) e.category = "ক্যাটাগরি বেছে নিন";
+    }
+    if (n === 1) {
+      if (!f.district) e.district = "জেলা বেছে নিন";
+      if (f.area.trim().length < 2) e.area = "এলাকার নাম দিন — যেমন মিরপুর ১০";
+      if (f.type === "real" && f.address.trim().length < 5) e.address = "আসল দোকানের পুরো ঠিকানা দিন";
+    }
+    if (n === 2) {
+      if (!isValidBdPhone(f.whatsapp)) e.whatsapp = "সঠিক WhatsApp নম্বর দিন — যেমন 01712345678";
+      if (f.facebook && !/^https:\/\/(www\.)?(facebook\.com|fb\.com)\//.test(f.facebook.trim()))
+        e.facebook = "Facebook Page link ঠিকমতো দিন — https://facebook.com/yourpage";
+      if (f.type === "facebook" && !f.facebook.trim()) e.facebook = "ফেসবুক দোকানের জন্য Page link লাগবে";
+      if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = "Email ঠিকমতো দিন অথবা খালি রাখুন";
+    }
+    if (n === 3) {
+      if (f.verify_path === "facebook") {
+        if (!f.facebook.trim()) e.facebook = "Verification-এর জন্য Facebook Page link লাগবে (আগের step-এ দিন)";
+        if (!(parseInt(toAsciiDigits(f.fb_followers)) >= 500)) e.fb_followers = "Page-এ কমপক্ষে ৫০০ followers থাকতে হবে";
+      } else if (!f.trade_license.trim() && !f.trade_photo) {
+        e.trade_license = "Trade License নম্বর অথবা ছবি দিন";
+      }
+      if (!isValidBdPhone(f.bkash)) e.bkash = "সঠিক bKash/Nagad নম্বর দিন";
+    }
+    if (n === 3 && !f.agreement) e.agreement = "এগিয়ে যেতে শর্তে tick দিন";
+    setErrs(e);
+    return Object.keys(e).length === 0;
+  }
+  function next() {
+    if (!validateStep(step)) { window.scrollTo({ top: 0 }); return; }
+    setStep(Math.min(step + 1, 5)); window.scrollTo({ top: 0 });
+  }
   async function submit() {
+    for (let i = 0; i <= 5; i++) {
+      if (!validateStep(i)) { setStep(i); window.scrollTo({ top: 0 }); return; }
+    }
     setBusy(true);
-    const payload = { ...f, lat: f.lat || center?.lat || 0, lng: f.lng || center?.lng || 0 };
+    const payload = {
+      ...f, district_id: f.district_id || undefined,
+      lat: f.lat || center?.lat || 0, lng: f.lng || center?.lng || 0,
+    };
     const r = await fetch("/api/stores", {
-      method: "POST",
-      headers: authHeaders(true),
-      body: JSON.stringify(payload),
+      method: "POST", headers: authHeaders(true), body: JSON.stringify(payload),
     });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
-    if (r.ok) onDone();
-    else flash(false, d.error || "দোকান যোগ করা যায়নি, আবার চেষ্টা করুন।");
+    if (r.ok) {
+      try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+      setDoneStore(f.name); window.scrollTo({ top: 0 });
+    } else flash(false, d.error || "দোকান যোগ করা যায়নি, আবার চেষ্টা করুন।");
   }
 
   if (!account) {
@@ -948,88 +1022,162 @@ function AddStore({ onDone, flash, goAccount }: {
       </div>
     );
   }
+  if (doneStore) {
+    return (
+      <div className="pad">
+        <div className="card login-gate" style={{ marginTop: 26 }}>
+          <div style={{ fontSize: 44 }}>🎉</div>
+          <h2 style={{ margin: "8px 0 6px", fontSize: 20 }}>দোকান জমা হয়েছে!</h2>
+          <p style={{ color: "#636366", fontSize: 13.5, lineHeight: 1.65, margin: 0 }}>
+            <b>{doneStore}</b> এখন verification-এর অপেক্ষায় (⏳ Pending)।<br />
+            Admin আপনার Facebook Page / Trade License যাচাই করে approve করলেই
+            দোকান map-এ live হবে আর অর্ডার আসতে শুরু করবে।<br />
+            ততক্ষণে dashboard থেকে পণ্য যোগ করে রাখুন — approve হলেই সব একসাথে live হবে।
+          </p>
+          <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={onDone}>
+            Seller Dashboard-এ যান — পণ্য যোগ করুন
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const err = (k: string) => errs[k] ? <div className="field-error">{errs[k]}</div> : null;
   return (
     <div className="pad">
-      <h1 className="large-title">দোকান যোগ করুন</h1>
-      <p className="subtitle">Free! ৬৪ জেলার যেকোনো জায়গা থেকে — আসল দোকান, ফেসবুক দোকান বা ভার্চুয়াল।</p>
+      <h1 className="large-title">দোকান খুলুন</h1>
+      <p className="subtitle">Free! ধাপে ধাপে তথ্য দিন — মাঝপথে বের হলেও draft save থাকবে।</p>
+      <div className="step-bar">{STEPS.map((_, i) => <span key={i} className={i <= step ? "on" : ""} />)}</div>
+      <div className="step-label">ধাপ {bn(step + 1)}/{bn(6)} · {STEPS[step]}</div>
 
-      <div className="field"><label>দোকানের নাম *</label>
-        <input placeholder="যেমন: রহিম ফ্যাশন হাউস" value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
-
-      <div className="field"><label>দোকানের ধরন *</label>
-        <div className="seg">
-          <button className={f.type === "real" ? "active" : ""} onClick={() => set("type", "real")}>আসল দোকান</button>
-          <button className={f.type === "facebook" ? "active" : ""} onClick={() => set("type", "facebook")}>ফেসবুক</button>
-          <button className={f.type === "virtual" ? "active" : ""} onClick={() => set("type", "virtual")}>ভার্চুয়াল</button>
+      {step === 0 && (<>
+        <div className="field"><label>দোকানের নাম *</label>
+          <input placeholder="যেমন: রহিম ফ্যাশন হাউস" value={f.name} onChange={(e) => set("name", e.target.value)} />{err("name")}</div>
+        <div className="field"><label>দোকানের ধরন *</label>
+          <div className="seg">
+            <button type="button" className={f.type === "real" ? "active" : ""} onClick={() => set("type", "real")}>আসল দোকান</button>
+            <button type="button" className={f.type === "facebook" ? "active" : ""} onClick={() => set("type", "facebook")}>ফেসবুক</button>
+            <button type="button" className={f.type === "virtual" ? "active" : ""} onClick={() => set("type", "virtual")}>ভার্চুয়াল</button>
+          </div>
+          {f.type === "virtual" && <div className="field-hint">ভার্চুয়াল দোকানের pin শুধু আনুমানিক এলাকা দেখাবে — বাসার ঠিকানা গোপন থাকবে।</div>}
         </div>
-        {f.type === "virtual" && <div style={{ fontSize: 13, color: "#8E8E93", marginTop: 6 }}>ভার্চুয়াল দোকানের pin শুধু আনুমানিক এলাকা দেখাবে — বাসার ঠিকানা গোপন থাকবে।</div>}
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <div className="field"><label>ক্যাটাগরি *</label>
+        <div className="field"><label>প্রধান ক্যাটাগরি *</label>
           <select value={f.category} onChange={(e) => set("category", e.target.value)}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{CAT_BN[c]}</option>)}
-          </select></div>
-        <div className="field"><label>জেলা * (৬৪ জেলা)</label>
-          <DistrictSelect value={f.district} onChange={(v, id) => setF((p) => ({ ...p, district: v, district_id: id || 0, lat: 0, lng: 0 }))} /></div>
-      </div>
+          </select>{err("category")}</div>
+        <ImageField label="⭐ Shop profile logo — map-এ দোকানের নামের পাশে এই logo দেখাবে" value={f.logo_url} onChange={(v) => set("logo_url", v)} maxDim={320} />
+        <ImageField label="Cover ছবি (যদি থাকে)" value={f.cover_url} onChange={(v) => set("cover_url", v)} maxDim={900} />
+        <div className="field"><label>দোকান সম্পর্কে</label>
+          <textarea rows={3} placeholder="কী বিক্রি করেন, কেন আপনার দোকান সেরা…" value={f.description} onChange={(e) => set("description", e.target.value)} /></div>
+        <div className="field"><label>📣 দোকানের ঘোষণা (shop page-এ দেখাবে, optional)</label>
+          <input placeholder="যেমন: ঈদ উপলক্ষে সব পণ্যে ২০% ছাড়!" value={f.announcement} onChange={(e) => set("announcement", e.target.value)} /></div>
+      </>)}
 
-      <div className="field"><label>এলাকা *</label>
-        <input placeholder="যেমন: মিরপুর ১০" value={f.area} onChange={(e) => set("area", e.target.value)} /></div>
-      <div className="field"><label>WhatsApp নম্বর * (ক্রেতা এখানে message করবে)</label>
-        <input placeholder="01XXXXXXXXX" inputMode="tel" value={f.whatsapp} onChange={(e) => set("whatsapp", e.target.value)} /></div>
-      <div className="field"><label>Facebook Page link (যদি থাকে)</label>
-        <input placeholder="https://facebook.com/yourpage" value={f.facebook} onChange={(e) => set("facebook", e.target.value)} /></div>
-      <div className="field"><label>দোকান সম্পর্কে</label>
-        <textarea rows={3} placeholder="কী বিক্রি করেন, কেন আপনার দোকান সেরা…" value={f.description} onChange={(e) => set("description", e.target.value)} /></div>
-
-      <ImageField label="⭐ Shop profile logo — map-এ দোকানের নামের পাশে এই logo দেখাবে" value={f.logo_url} onChange={(v) => set("logo_url", v)} maxDim={320} />
-      <ImageField label="Cover ছবি (যদি থাকে)" value={f.cover_url} onChange={(v) => set("cover_url", v)} maxDim={900} />
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <div className="field"><label>খোলে (সময়)</label>
-          <input type="time" value={f.open_time} onChange={(e) => set("open_time", e.target.value)} /></div>
-        <div className="field"><label>বন্ধ হয় (সময়)</label>
-          <input type="time" value={f.close_time} onChange={(e) => set("close_time", e.target.value)} /></div>
-      </div>
-      <div className="field"><label>কোন কোন দিন খোলা</label>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {DAY_BN.map((d, i) => {
-            const on = f.open_days.split(",").includes(String(i));
-            return (
-              <button type="button" key={d} className={`chip ${on ? "active" : ""}`}
-                onClick={() => {
-                  const days = new Set(f.open_days.split(",").filter(Boolean));
-                  on ? days.delete(String(i)) : days.add(String(i));
-                  set("open_days", [...days].sort().join(",") || "0,1,2,3,4,5,6");
-                }}>{d}</button>
-            );
-          })}
+      {step === 1 && (<>
+        <div className="field"><label>জেলা * (৬৪ জেলা থেকে খুঁজুন)</label>
+          <DistrictSelect value={f.district} onChange={(v, id) => setF((p: any) => ({ ...p, district: v, district_id: id || 0, lat: 0, lng: 0 }))} />{err("district")}</div>
+        <div className="field"><label>এলাকা *</label>
+          <input placeholder="যেমন: মিরপুর ১০" value={f.area} onChange={(e) => set("area", e.target.value)} />{err("area")}</div>
+        <div className="field"><label>পুরো ঠিকানা {f.type === "real" ? "*" : "(optional)"}</label>
+          <textarea rows={2} placeholder="দোকান নং, মার্কেট, রোড…" value={f.address} onChange={(e) => set("address", e.target.value)} />{err("address")}</div>
+        <div className="field"><label>Map-এ click করে দোকানের জায়গায় pin বসান</label>
+          <PinPicker lat={f.lat} lng={f.lng} center={center ? { lat: center.lat, lng: center.lng } : null}
+            onPick={(lat, lng) => setF((p: any) => ({ ...p, lat, lng }))} />
+          <div className="field-hint" style={{ color: f.lat ? "#1E9E4A" : undefined, fontWeight: 700 }}>
+            {f.lat ? "✔ Pin বসানো হয়েছে" : `Pin না বসালে ${f.district} জেলার মাঝখানে pin বসবে — ঠিক জায়গায় click করলে ক্রেতা সহজে খুঁজে পাবে`}
+          </div>
         </div>
-        <div style={{ fontSize: 12, color: "#8E8E93", fontWeight: 600, marginTop: 6 }}>
-          এই সময় অনুযায়ী map-এ "● খোলা / ● বন্ধ" দেখাবে।
-        </div>
-      </div>
-      <div className="field"><label>📣 দোকানের ঘোষণা (shop page-এ দেখাবে, optional)</label>
-        <input placeholder="যেমন: ঈদ উপলক্ষে সব পণ্যে ২০% ছাড়!" value={f.announcement}
-          onChange={(e) => set("announcement", e.target.value)} /></div>
-      <div className="field"><label>ডেলিভারি চার্জ (টাকা)</label>
-        <input inputMode="numeric" value={f.delivery_charge} onChange={(e) => set("delivery_charge", e.target.value)} /></div>
-      <div className="field"><label>ডেলিভারি এলাকা</label>
-        <input placeholder="সারাদেশ / ঢাকার ভিতরে" value={f.delivery_area} onChange={(e) => set("delivery_area", e.target.value)} /></div>
-      <DeliverySettings value={f} onChange={(patch) => setF((p) => ({ ...p, ...patch }))} />
-      <VerificationFields value={f} onChange={(patch) => setF((p) => ({ ...p, ...patch }))} />
+      </>)}
 
-      <div className="field"><label>Map-এ click করে দোকানের জায়গায় pin বসান *</label>
-        <PinPicker lat={f.lat} lng={f.lng} center={center ? { lat: center.lat, lng: center.lng } : null}
-          onPick={(lat, lng) => setF((p) => ({ ...p, lat, lng }))} />
-        <div style={{ fontSize: 13, color: f.lat ? "#1E9E4A" : "#8E8E93", fontWeight: 700, marginTop: 6 }}>
-          {f.lat ? "✔ Pin বসানো হয়েছে" : `Pin না বসালে ${f.district} জেলার মাঝখানে pin বসবে — ঠিক জায়গায় click করলে ভালো হয়`}
+      {step === 2 && (<>
+        <div className="field"><label>WhatsApp নম্বর * (ক্রেতা এখানে message করবে)</label>
+          <input placeholder="01712345678" inputMode="tel" value={f.whatsapp}
+            onChange={(e) => set("whatsapp", cleanPhoneInput(e.target.value))} />{err("whatsapp")}</div>
+        <div className="field"><label>Facebook Page link {f.type === "facebook" ? "*" : "(যদি থাকে)"}</label>
+          <input placeholder="https://facebook.com/yourpage" value={f.facebook} onChange={(e) => set("facebook", e.target.value)} />{err("facebook")}</div>
+        <div className="field"><label>Email (optional)</label>
+          <input placeholder="shop@example.com" inputMode="email" value={f.email} onChange={(e) => set("email", e.target.value)} />{err("email")}</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div className="field"><label>খোলে (সময়)</label>
+            <input type="time" value={f.open_time} onChange={(e) => set("open_time", e.target.value)} /></div>
+          <div className="field"><label>বন্ধ হয় (সময়)</label>
+            <input type="time" value={f.close_time} onChange={(e) => set("close_time", e.target.value)} /></div>
         </div>
-      </div>
+        <div className="field"><label>কোন কোন দিন খোলা</label>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {DAY_BN.map((d, i) => {
+              const on = f.open_days.split(",").includes(String(i));
+              return (
+                <button type="button" key={d} className={`chip ${on ? "active" : ""}`}
+                  onClick={() => {
+                    const days = new Set(f.open_days.split(",").filter(Boolean));
+                    on ? days.delete(String(i)) : days.add(String(i));
+                    set("open_days", [...days].sort().join(",") || "0,1,2,3,4,5,6");
+                  }}>{d}</button>
+              );
+            })}
+          </div>
+          <div className="field-hint">এই সময় অনুযায়ী map-এ "● খোলা / ● বন্ধ" দেখাবে।</div>
+        </div>
+      </>)}
+
+      {step === 3 && (<>
+        <VerificationFields value={f} onChange={(patch) => setF((p: any) => ({ ...p, ...patch }))} />
+        {err("facebook")}{err("fb_followers")}{err("trade_license")}{err("bkash")}
+        <p className="field-hint" style={{ lineHeight: 1.6 }}>
+          NID/Passport সম্পূর্ণ optional — দিলে ⭐ Verified Pro badge পাবেন, না দিলেও
+          Facebook Page (৫০০+ followers) অথবা Trade License দিয়েই দোকান live হবে।
+        </p>
+      </>)}
+
+      {step === 4 && (<>
+        <DeliverySettings value={f} onChange={(patch) => setF((p: any) => ({ ...p, ...patch }))} />
+        <div className="field"><label>ডেলিভারি এলাকা</label>
+          <input placeholder="সারাদেশ / ঢাকার ভিতরে" value={f.delivery_area} onChange={(e) => set("delivery_area", e.target.value)} /></div>
+        <div className="verify-info-box">
+          💵 Payment: Cash on Delivery — ক্রেতা পণ্য হাতে পেয়ে টাকা দিবেন।
+          কুরিয়ার (Pathao/RedX/Steadfast) আপনি নিজে বুক করবেন, dashboard থেকে
+          copy-ready booking summary পাবেন। কোনো commission নেই।
+        </div>
+      </>)}
+
+      {step === 5 && (<>
+        <div className="card" style={{ padding: 14 }}>
+          <div style={{ display: "flex", gap: 11, alignItems: "center" }}>
+            <ShopLogo name={f.name || "দোকান"} logo={f.logo_url} color="#007AFF" size={52} />
+            <div>
+              <b style={{ fontSize: 16 }}>{f.name || "—"}</b>
+              <div style={{ color: "#636366", fontSize: 12.5, fontWeight: 600 }}>
+                {CAT_BN[f.category] || f.category} · {f.area}, {f.district}
+              </div>
+            </div>
+          </div>
+          <div className="group" style={{ marginTop: 13 }}>
+            <div className="group-row"><span>ধরন</span><b>{f.type === "real" ? "আসল দোকান" : f.type === "facebook" ? "ফেসবুক দোকান" : "ভার্চুয়াল"}</b></div>
+            <div className="group-row"><span>WhatsApp</span><b>{f.whatsapp}</b></div>
+            <div className="group-row"><span>bKash/Nagad</span><b>{f.bkash}</b></div>
+            <div className="group-row"><span>Verification</span><b>{f.verify_path === "trade" ? "Trade License" : `Facebook Page · ${bn(f.fb_followers || 0)} followers`}</b></div>
+            <div className="group-row"><span>ডেলিভারি চার্জ</span><b>একই জেলা {taka(Number(f.delivery_same) || 0)} · অন্য জেলা {taka(Number(f.delivery_other) || 0)}</b></div>
+            <div className="group-row"><span>খোলার সময়</span><b>{f.open_time} – {f.close_time}</b></div>
+          </div>
+        </div>
+        <div className="field-hint" style={{ marginTop: 11 }}>✔ শর্তে সম্মতি দেওয়া হয়েছে (Verification ধাপে)</div>
+        <p className="field-hint" style={{ lineHeight: 1.6 }}>
+          জমা দিলে দোকান ⏳ Pending থাকবে। Admin verification approve করলেই map-এ live হবে।
+        </p>
+      </>)}
 
       <input style={{ display: "none" }} tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => set("website", e.target.value)} />
-      <button className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? "যোগ হচ্ছে…" : "🎉 Free দোকান যোগ করুন"}</button>
+      <div style={{ display: "flex", gap: 9, marginTop: 16 }}>
+        {step > 0 && (
+          <button type="button" className="btn btn-soft" style={{ flex: "0 0 34%" }}
+            onClick={() => { setStep(step - 1); window.scrollTo({ top: 0 }); }}>‹ পিছনে</button>
+        )}
+        {step < 5
+          ? <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={next}>পরের ধাপ ›</button>
+          : <button type="button" className="btn btn-primary" style={{ flex: 1 }} disabled={busy} onClick={submit}>
+              {busy ? "জমা হচ্ছে…" : "🎉 দোকান জমা দিন"}
+            </button>}
+      </div>
     </div>
   );
 }
@@ -1181,8 +1329,8 @@ function ResubmitVerify({ store, flash, reload }: {
   );
 }
 
-function MyStores({ onSelect, flash, reload, goAdd }: {
-  onSelect: (s: Store) => void; flash: (ok: boolean, t: string) => void; reload: () => void; goAdd: () => void;
+function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
+  onSelect: (s: Store) => void; flash: (ok: boolean, t: string) => void; reload: () => void; goAdd: () => void; goAccount: () => void;
 }) {
   const [mine, setMine] = useState<Store[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -1202,7 +1350,21 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
     const d = await r.json(); const dor = await ro.json();
     setMine(d.stores || []); setOrders(dor.orders || []); setLoading(false);
   }
-  useEffect(() => { loadMine(); }, []);
+  useEffect(() => { if (savedCustomer()) loadMine(); else setLoading(false); }, []);
+  if (!savedCustomer()) {
+    return (
+      <div className="pad">
+        <div className="card login-gate" style={{ marginTop: 26 }}>
+          <div style={{ fontSize: 40 }}>🏪</div>
+          <h2 style={{ margin: "8px 0 6px", fontSize: 19 }}>Seller Dashboard</h2>
+          <p style={{ color: "#636366", fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>
+            আপনার দোকান, পণ্য আর অর্ডার দেখতে Seller account-এ login করুন।
+          </p>
+          <button className="btn btn-primary" style={{ marginTop: 15 }} onClick={goAccount}>Login / Seller Account খুলুন</button>
+        </div>
+      </div>
+    );
+  }
 
   async function loadProducts(storeId: number) {
     const r = await fetch(`/api/stores/${storeId}`);
@@ -1521,10 +1683,10 @@ function PinBoxes({ value, onChange, idPrefix = "pin" }: { value: string; onChan
   return (
     <div className="pin-boxes">
       {[0, 1, 2, 3].map((i) => (
-        <input key={i} id={`${idPrefix}-${i}`} inputMode="numeric" type="password" maxLength={1}
+        <input key={i} id={`${idPrefix}-${i}`} inputMode="numeric" pattern="[0-9]*" autoComplete="one-time-code" type="password" maxLength={1}
           value={value[i] || ""} aria-label={`PIN ${i + 1}`}
           onChange={(e) => {
-            const d = e.target.value.replace(/[^\d]/g, "").slice(-1);
+            const d = toAsciiDigits(e.target.value).replace(/[^\d]/g, "").slice(-1);
             const next = (value.slice(0, i) + d + value.slice(i + 1)).slice(0, 4);
             onChange(next);
             if (d && i < 3) document.getElementById(`${idPrefix}-${i + 1}`)?.focus();
@@ -1540,15 +1702,17 @@ function PinBoxes({ value, onChange, idPrefix = "pin" }: { value: string; onChan
   );
 }
 
-function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
+function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine, onAuthChange }: {
   flash: (ok: boolean, t: string) => void; onCancelOrder: (o: Order) => void;
-  goAdd: () => void; goGuest: () => void; goMine?: () => void;
+  goAdd: () => void; goGuest: () => void; goMine?: () => void; onAuthChange?: () => void;
 }) {
   const [acc, setAcc] = useState<{ customer: Customer; token: string } | null>(null);
   const [mode, setMode] = useState<"login" | "register">("register");
   const [role, setRole] = useState<"customer" | "seller">("customer");
   const [f, setF] = useState({ name: "", phone: "", pin: "", pin2: "", district: "ঢাকা", district_id: 0, address: "", agreement: false });
   const [busy, setBusy] = useState(false);
+  const [errs, setErrs] = useState<Record<string, string>>({});
+  const [banner, setBanner] = useState("");
   const [forgot, setForgot] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [addresses, setAddresses] = useState<any[]>([]);
@@ -1570,30 +1734,36 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
   }, []);
 
   async function submit() {
-    const phone = f.phone.replace(/[^\d]/g, "");
-    if (!/^(880)?01[3-9]\d{8}$/.test(phone)) { flash(false, "সঠিক WhatsApp নম্বর দিন (01XXXXXXXXX)"); return; }
-    if (mode === "register" && f.name.trim().length < 2) { flash(false, "আপনার নাম দিন"); return; }
-    if (f.pin.length !== 4) { flash(false, "৪ সংখ্যার PIN দিন"); return; }
-    if (mode === "register" && f.pin !== f.pin2) { flash(false, "দুইবার দেওয়া PIN মিলছে না — আবার দিন"); return; }
-    if (mode === "register" && !f.agreement) { flash(false, "শর্তে সম্মতি দিয়ে tick দিন"); return; }
+    const e: Record<string, string> = {};
+    if (!isValidBdPhone(f.phone)) e.phone = "সঠিক মোবাইল নম্বর দিন — যেমন 01712345678";
+    if (mode === "register" && f.name.trim().length < 2) e.name = "আপনার পুরো নাম দিন";
+    if (f.pin.length !== 4) e.pin = "৪ সংখ্যার PIN দিন (শুধু সংখ্যা)";
+    if (mode === "register" && f.pin.length === 4 && f.pin !== f.pin2) e.pin2 = "দুইবার দেওয়া PIN মিলছে না — একই PIN আবার দিন";
+    if (mode === "register" && !f.agreement) e.agreement = "এগিয়ে যেতে শর্তে tick দিন";
+    setErrs(e); setBanner("");
+    if (Object.keys(e).length) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/customers/${mode}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...f, pin_confirm: f.pin2, role, owner_token: ownerToken() }),
+        body: JSON.stringify({ ...f, district_id: f.district_id || undefined, pin_confirm: f.pin2, role, owner_token: ownerToken() }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok) {
         localStorage.setItem("bm_customer", JSON.stringify(d));
-        setAcc(d); loadMe(d.token);
+        setAcc(d); loadMe(d.token); onAuthChange?.();
         flash(true, mode === "register" ? "🎉 Account তৈরি হয়েছে!" : "স্বাগতম ফিরে আসায়!");
         if (role === "seller" || d.customer?.role === "seller") {
           setTimeout(() => (mode === "register" ? goAdd() : (goMine || goAdd)()), 600);
         }
       } else {
-        flash(false, d.error || "সমস্যা হয়েছে, আবার চেষ্টা করুন।");
-        if (d.code === "exists") setMode("login");
-        if (d.code === "no_account") setMode("register");
+        if (d.code === "exists") {
+          setMode("login"); setF((p) => ({ ...p, pin: "", pin2: "" }));
+          setBanner("এই নম্বরে আগেই account আছে। আপনার ৪ সংখ্যার PIN দিয়ে নিচে login করুন। PIN ভুলে গেলে 'PIN ভুলে গেছেন?' দেখুন।");
+        } else if (d.code === "no_account") {
+          setMode("register");
+          setBanner("এই নম্বরে এখনো account নেই। নাম আর PIN দিয়ে নিচে account খুলুন — ১ মিনিট লাগবে।");
+        } else setBanner(d.error || "সমস্যা হয়েছে, আবার চেষ্টা করুন।");
       }
     } catch { flash(false, "Internet সমস্যা — আবার চেষ্টা করুন।"); }
     setBusy(false);
@@ -1602,7 +1772,7 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
     if (acc) fetch("/api/customers/logout", {
       method: "POST", headers: { "x-customer-token": acc.token },
     }).catch(() => {});
-    localStorage.removeItem("bm_customer"); setAcc(null); setOrders([]); setAddresses([]);
+    localStorage.removeItem("bm_customer"); setAcc(null); setOrders([]); setAddresses([]); onAuthChange?.();
     flash(true, "Logout হয়েছে।");
   }
   async function saveProfile() {
@@ -1645,17 +1815,26 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
           <div className="signup-logo">🗺️</div>
           <h2 className="signup-title">BazarMap BD-তে স্বাগতম</h2>
           <p className="signup-sub">৬৪ জেলার দোকান, এক map-এ</p>
+          <div className="seg" style={{ marginBottom: 10 }}>
+            <button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setErrs({}); }}>Login</button>
+            <button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setErrs({}); }}>নতুন Account</button>
+          </div>
           <div className="seg" style={{ marginBottom: 14 }}>
             <button className={role === "customer" ? "active" : ""} onClick={() => setRole("customer")}>🛍️ Customer</button>
             <button className={role === "seller" ? "active" : ""} onClick={() => setRole("seller")}>🏪 Seller</button>
           </div>
+          {banner && <div className="notice notice-err" style={{ textAlign: "left", marginBottom: 12 }}>{banner}</div>}
           <div className="card" style={{ textAlign: "left" }}>
             {mode === "register" && (
               <div className="field"><label>আপনার নাম</label>
-                <input placeholder="যেমন: রহিম উদ্দিন" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+                <input placeholder="যেমন: রহিম উদ্দিন" value={f.name} autoComplete="name" onChange={(e) => setF({ ...f, name: e.target.value })} />
+                {errs.name && <div className="field-error">{errs.name}</div>}</div>
             )}
             <div className="field"><label>WhatsApp নম্বর</label>
-              <input placeholder="01XXXXXXXXX" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+              <input placeholder="01712345678" inputMode="tel" autoComplete="tel" value={f.phone}
+                onChange={(e) => setF({ ...f, phone: cleanPhoneInput(e.target.value) })} />
+              {errs.phone ? <div className="field-error">{errs.phone}</div>
+                : <div className="field-hint">বাংলা সংখ্যায় লিখলেও চলবে। এই নম্বরই আপনার login ID।</div>}</div>
             {mode === "register" && (
               <div className="field"><label>আপনার জেলা</label>
                 <DistrictSelect value={f.district} onChange={(v, id) => setF({ ...f, district: v, district_id: id || 0 })} /></div>
@@ -1663,20 +1842,23 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
             <div className="field" style={{ marginBottom: 4 }}>
               <label style={{ textAlign: "center" }}>৪ সংখ্যার PIN {mode === "register" ? "তৈরি করুন" : "দিন"}</label>
               <PinBoxes value={f.pin} onChange={(v) => setF({ ...f, pin: v })} />
+              {errs.pin && <div className="field-error" style={{ textAlign: "center" }}>{errs.pin}</div>}
             </div>
             {mode === "register" && (
               <div className="field" style={{ marginBottom: 4 }}>
                 <label style={{ textAlign: "center" }}>আবার PIN দিন (confirm)</label>
                 <PinBoxes value={f.pin2} onChange={(v) => setF({ ...f, pin2: v })} idPrefix="pin2" />
+                {errs.pin2 && <div className="field-error" style={{ textAlign: "center" }}>{errs.pin2}</div>}
               </div>
             )}
-            {mode === "register" && (
+            {mode === "register" && (<>
               <label style={{ display: "flex", gap: 9, alignItems: "flex-start", fontSize: 12.5, color: "#636366", margin: "10px 0 2px", cursor: "pointer" }}>
                 <input type="checkbox" checked={f.agreement} style={{ marginTop: 2, width: 17, height: 17 }}
                   onChange={(e) => setF({ ...f, agreement: e.target.checked })} />
                 <span>আমি BazarMap BD-র শর্তে সম্মত — আসল তথ্য দিবো, প্রতারণা করলে account বন্ধ হতে পারে।</span>
               </label>
-            )}
+              {errs.agreement && <div className="field-error">{errs.agreement}</div>}
+            </>)}
             {role === "seller" && mode === "register" && (
               <div className="verify-info-box">
                 🛡️ <b>Seller verification:</b> দোকান live হতে Facebook Page (৫০০+ followers)
@@ -1811,7 +1993,7 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
               onChange={(e) => setTrack({ ...track, order_code: e.target.value.toUpperCase() })} /></div>
           <div className="field"><label>মোবাইল নম্বর</label>
             <input placeholder="01XXXXXXXXX" inputMode="tel" value={track.phone}
-              onChange={(e) => setTrack({ ...track, phone: e.target.value })} /></div>
+              onChange={(e) => setTrack({ ...track, phone: cleanPhoneInput(e.target.value) })} /></div>
         </div>
         <button className="btn btn-primary" onClick={trackOrder}>অর্ডারের অবস্থা দেখুন</button>
         {tracked && <div style={{ marginTop: 12 }}><OrderRow o={tracked} /></div>}
@@ -1833,6 +2015,10 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   const [followedStores, setFollowedStores] = useState<Store[]>([]);
   const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [adminKey, setAdminKey] = useState("");
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [authTick, setAuthTick] = useState(0);
+  const loggedIn = !!savedCustomer();
+  const isSeller = savedCustomer()?.customer.role === "seller";
   const [admin, setAdmin] = useState<any>(null);
 
   async function loadFav() {
@@ -1848,7 +2034,11 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
     const d = await r.json().catch(() => ({}));
     setMyOrders(d.orders || []);
   }
-  useEffect(() => { loadFav(); loadOrders(); }, [favStores, favProducts]);
+  useEffect(() => {
+    if (!savedCustomer()) { setFavData({ stores: [], products: [] }); setFollowedStores([]); setMyOrders([]); return; }
+    loadFav(); loadOrders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [favStores, favProducts, authTick]);
 
   async function cancelOrder(o: Order) {
     const r = await fetch(`/api/orders/${o.id}`, {
@@ -1882,32 +2072,34 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   return (
     <div className="pad">
       <h1 className="large-title">Account</h1>
-      <button className="store-strip" onClick={goMine}>
-        <span className="avatar" style={{ width: 42, height: 42, borderRadius: 13, background: "#111", fontSize: 19 }}>🏪</span>
-        <span style={{ flex: 1, textAlign: "left" }}>
-          <b style={{ display: "block", fontSize: 14.5 }}>আমার দোকান (Seller)</b>
-          <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>Dashboard, পণ্য, অর্ডার, stats</span>
-        </span><span>›</span>
-      </button>
-      <p className="subtitle">BazarMap BD — বাংলাদেশের ৬৪ জেলার প্রতিটি দোকান, এক map-এ।</p>
+      {loggedIn && isSeller && (
+        <button className="store-strip" onClick={goMine}>
+          <span className="avatar" style={{ width: 42, height: 42, borderRadius: 13, background: "#111", fontSize: 19 }}>🏪</span>
+          <span style={{ flex: 1, textAlign: "left" }}>
+            <b style={{ display: "block", fontSize: 14.5 }}>আমার দোকান (Seller Dashboard)</b>
+            <span style={{ color: "#8E8E93", fontSize: 12, fontWeight: 600 }}>পণ্য, অর্ডার, stats, দোকানের সেটিংস</span>
+          </span><span>›</span>
+        </button>
+      )}
+      {loggedIn && (
+        <div className="seg" style={{ marginBottom: 14 }}>
+          <button className={section === "account" ? "active" : ""} onClick={() => setSection("account")}>👤 Account</button>
+          <button className={section === "fav" ? "active" : ""} onClick={() => setSection("fav")}>♥ পছন্দের</button>
+          <button className={section === "orders" ? "active" : ""} onClick={() => setSection("orders")}>🛒 আমার অর্ডার</button>
+          <button className={section === "plans" ? "active" : ""} onClick={() => setSection("plans")}>Seller Plan</button>
+        </div>
+      )}
 
-      <div className="seg" style={{ marginBottom: 14 }}>
-        <button className={section === "account" ? "active" : ""} onClick={() => setSection("account")}>👤 Account</button>
-        <button className={section === "fav" ? "active" : ""} onClick={() => setSection("fav")}>♥ পছন্দের</button>
-        <button className={section === "orders" ? "active" : ""} onClick={() => setSection("orders")}>🛒 আমার অর্ডার</button>
-        <button className={section === "plans" ? "active" : ""} onClick={() => setSection("plans")}>Seller Plan</button>
-      </div>
+      {(!loggedIn || section === "account") && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} goMine={goMine} onAuthChange={() => setAuthTick((t) => t + 1)} />}
 
-      {section === "account" && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} goMine={goMine} />}
-
-      {section === "fav" && followedStores.length > 0 && (
+      {loggedIn && section === "fav" && followedStores.length > 0 && (
         <>
           <h2 className="section-title">👥 Follow করা দোকান</h2>
           <StoreList stores={followedStores} loading={false} onSelect={onSelectStore}
             favIds={favStores} onFav={(id) => onToggleFav("store", id)} />
         </>
       )}
-      {section === "fav" && (
+      {loggedIn && section === "fav" && (
         favData.stores.length === 0 && favData.products.length === 0 && followedStores.length === 0
           ? <EmptyState icon="♡" title="পছন্দের তালিকা খালি" sub="দোকান বা পণ্যের ♥ button-এ click করলেই এখানে জমা হবে।" />
           : <>
@@ -1932,7 +2124,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
             </>
       )}
 
-      {section === "orders" && (
+      {loggedIn && section === "orders" && (
         myOrders.length === 0
           ? <EmptyState icon="🛒" title="এখনো কোনো অর্ডার করেননি" sub="পণ্যে click করে 'অর্ডার করুন' দিলেই অর্ডার এখানে দেখা যাবে।" />
           : <div style={{ display: "grid", gap: 9 }}>
@@ -1940,7 +2132,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
             </div>
       )}
 
-      {section === "plans" && (
+      {loggedIn && section === "plans" && (
         <>
           {plans.map((p) => (
             <div key={p.name} className={`price-card ${p.hot ? "featured" : ""}`}>
@@ -1967,9 +2159,12 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
         </>
       )}
 
-      <h2 className="section-title">৬৪ জেলা</h2>
-      <DistrictGrid counts={districtCounts} selected="" onPick={pickDistrict} rows={districtRows} />
-
+      {!showAdmin && (
+        <div style={{ textAlign: "center", marginTop: 22 }}>
+          <button className="link-btn" style={{ color: "#AEAEB2", fontSize: 12 }} onClick={() => setShowAdmin(true)}>Admin login</button>
+        </div>
+      )}
+      {showAdmin && (
       <div className="card" style={{ marginTop: 14 }}>
         <h3 style={{ marginTop: 0, fontSize: 16 }}>Admin</h3>
         <div className="field"><input type="password" placeholder="Admin key" value={adminKey} onChange={(e) => setAdminKey(e.target.value)} /></div>
@@ -2088,6 +2283,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
         )}
       </div>
 
+      )}
       <p style={{ textAlign: "center", color: "#AEAEB2", fontSize: 13, marginTop: 18 }}>
         BazarMap BD · ৬৪ জেলা · Map © OpenStreetMap contributors
       </p>

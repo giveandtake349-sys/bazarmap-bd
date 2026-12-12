@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, rateLimit, clientIp, normBdPhone, pinHash, createSession, claimDeviceData } from "@/lib/db";
+import { pool, ensureDb, rateLimit, clientIp, normBdPhone, toAsciiDigits, pinHash, createSession, claimDeviceData } from "@/lib/db";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ export async function POST(req: Request) {
   await ensureDb();
   const b = await req.json().catch(() => ({}));
   const phone = normBdPhone(b.phone);
-  const pin = String(b.pin ?? "");
+  const pin = toAsciiDigits(b.pin ?? "");
   if (!phone) return NextResponse.json({ error: "সঠিক WhatsApp নম্বর দিন (01XXXXXXXXX)" }, { status: 400 });
   if (!/^\d{4}$/.test(pin)) return NextResponse.json({ error: "৪ সংখ্যার PIN দিন" }, { status: 400 });
   if (!(await rateLimit(clientIp(req) + ":" + phone, "customer_login", 8, 15))) {

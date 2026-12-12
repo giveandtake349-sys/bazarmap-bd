@@ -67,6 +67,8 @@ export async function ensureDb(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         -- additive upgrade: images + counters on stores
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS cover_url TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS views INT NOT NULL DEFAULT 0;
@@ -290,16 +292,13 @@ export function validateVerification(b: VerifyInput, facebookLink: string):
   { error: string } | { path: string; name: string; docType: string; last4: string; docHash: string; photo: string; followers: number; bkash: string; tradeLicense: string; tradePhoto: string; hasDoc: boolean } {
   const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
   if (!b.agreement) return { error: "শর্তে সম্মতি দিতে হবে (আসল পণ্য, COD/ডেলিভারির দায়িত্ব, প্রতারণা নয়)" };
-  const bkash = clean(b.bkash, 20).replace(/[^\d]/g, "");
-  if (!/^8801[3-9]\d{8}$/.test(bkash) && !/^01[3-9]\d{8}$/.test(bkash)) {
-    return { error: "সঠিক bKash/Nagad নম্বর দিন (01XXXXXXXXX)" };
-  }
-  const bk = bkash.startsWith("880") ? bkash : "88" + bkash;
+  const bk = normBdPhone(b.bkash);
+  if (!bk) return { error: "সঠিক bKash/Nagad নম্বর দিন (01XXXXXXXXX)" };
   const path = b.verify_path === "trade" ? "trade" : b.verify_path === "facebook" ? "facebook" : "";
   if (!path) return { error: "Level 1 verification বেছে নিন: Facebook Page (৫০০+ followers) অথবা Trade License" };
   let followers = 0; let tradeLicense = ""; let tradePhoto = "";
   if (path === "facebook") {
-    followers = parseInt(b.fb_followers) || 0;
+    followers = parseInt(toAsciiDigits(b.fb_followers)) || 0;
     if (!/^https:\/\/(www\.)?(facebook\.com|fb\.com)\//.test(facebookLink)) {
       return { error: "Facebook Page-এর link দিন" };
     }
@@ -343,8 +342,12 @@ export async function customerFromToken(req: Request) {
      WHERE s.token_hash=$1 AND s.expires_at>now()`, [hash(token)]);
   return rows[0] || null;
 }
+// Accept Bangla digits (০-৯), +880 / 880 / 01 / 1XXXXXXXXX, spaces and dashes.
+export const toAsciiDigits = (v: any) =>
+  String(v ?? "").replace(/[০-৯]/g, (c) => String("০১২৩৪৫৬৭৮৯".indexOf(c)));
 export const normBdPhone = (v: any) => {
-  const d = String(v ?? "").replace(/[^\d]/g, "");
+  let d = toAsciiDigits(v).replace(/[^\d]/g, "");
+  if (/^1[3-9]\d{8}$/.test(d)) d = "0" + d;
   if (/^8801[3-9]\d{8}$/.test(d)) return d;
   if (/^01[3-9]\d{8}$/.test(d)) return "88" + d;
   return "";
@@ -353,14 +356,17 @@ export const normBdPhone = (v: any) => {
 export async function resolveDistrict(idRaw: any, nameRaw: any) {
   const p = pool();
   const id = parseInt(idRaw);
-  if (idRaw !== undefined && idRaw !== null && idRaw !== "") {
-    if (!id) return null;
+  // id 0 / empty = "not picked yet" (UI default district) -> fall back to name.
+  // ROOT-CAUSE FIX: previously id=0 returned null and EVERY default-district
+  // signup / store creation failed with "সঠিক জেলা বেছে নিন".
+  if (id > 0) {
     const { rows } = await p.query("SELECT * FROM districts WHERE id=$1", [id]);
-    return rows[0] || null;
+    if (rows[0]) return rows[0];
   }
   const name = String(nameRaw ?? "").trim();
   if (!name) return null;
-  const { rows } = await p.query("SELECT * FROM districts WHERE name_bn=$1", [name]);
+  const { rows } = await p.query(
+    "SELECT * FROM districts WHERE name_bn=$1 OR lower(name_en)=lower($1)", [name]);
   return rows[0] || null;
 }
 

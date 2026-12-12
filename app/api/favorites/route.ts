@@ -7,7 +7,7 @@ export async function GET(req: Request) {
   await ensureDb();
   const token = req.headers.get("x-owner-token") || "";
   const customer = await customerFromToken(req);
-  if (!token && !customer) return NextResponse.json({ store_ids: [], product_ids: [], stores: [], products: [] });
+  if (!customer) return NextResponse.json({ store_ids: [], product_ids: [], stores: [], products: [], guest: true });
   const p = pool(); const h = token ? hash(token) : "";
   if (customer && token) await claimDeviceData(customer.id, token);
   const favs = (await p.query(
@@ -47,6 +47,8 @@ export async function POST(req: Request) {
   if (!type || !id) return NextResponse.json({ error: "item required" }, { status: 400 });
   const p = pool(); const h = hash(token);
   const customer = await customerFromToken(req);
+  if (!customer) return NextResponse.json(
+    { error: "পছন্দের তালিকায় রাখতে login করুন", code: "login_required" }, { status: 401 });
   const del = await p.query(
     `DELETE FROM favorites WHERE item_type=$2 AND item_id=$3
        AND (device_hash=$1 OR ($4::int IS NOT NULL AND customer_id=$4)) RETURNING id`,

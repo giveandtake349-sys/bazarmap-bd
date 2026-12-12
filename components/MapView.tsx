@@ -8,9 +8,10 @@ const esc = (v: string) => String(v ?? "").replace(/[&<>"']/g, (c) =>
 
 // Shop-name chip: round profile logo + shop name + live status.
 // Tap opens the shop's product page directly (onSelect -> storefront).
-function chipHtml(s: Store, sel: boolean): { html: string; w: number } {
+function chipHtml(s: Store, sel: boolean, compact = false): { html: string; w: number; h: number } {
   const name = s.name.replace(/\s*\(ডেমো\)\s*$/, "");
-  const short = name.length > 18 ? name.slice(0, 17) + "…" : name;
+  const maxLen = compact ? 13 : 18;
+  const short = name.length > maxLen ? name.slice(0, maxLen - 1) + "…" : name;
   const logo = s.logo_url
     ? `<img class="shop-chip-logo" src="${esc(s.logo_url)}" alt="" />`
     : `<span class="shop-chip-logo shop-chip-initial" style="background:linear-gradient(135deg,${esc(s.color)},${esc(s.color)}88)">${esc(name.trim()[0] || "দ")}</span>`;
@@ -19,15 +20,15 @@ function chipHtml(s: Store, sel: boolean): { html: string; w: number } {
     : isOpenNow(s)
       ? `<small class="shop-chip-open">● খোলা</small>`
       : `<small class="shop-chip-rating">★ ${bn(s.rating || "—")}</small>`;
-  const w = Math.min(230, 46 + short.length * 9 + 44);
+  const w = Math.min(compact ? 185 : 230, (compact ? 38 : 46) + short.length * (compact ? 8 : 9) + 44);
   return {
-    w,
-    html: `<div class="shop-chip ${sel ? "selected" : ""}" title="${esc(s.name)}">${logo}<span class="shop-chip-name">${esc(short)}</span>${status}</div>`,
+    w, h: compact ? 30 : 34,
+    html: `<div class="shop-chip ${compact ? "compact" : ""} ${sel ? "selected" : ""}" title="${esc(s.name)}">${logo}<span class="shop-chip-name">${esc(short)}</span>${status}</div>`,
   };
 }
 
-export default function MapView({ stores, selected, onSelect, height = "52dvh", focus }: {
-  stores: Store[]; selected: number | null; onSelect: (s: Store) => void; height?: string;
+export default function MapView({ stores, selected, onSelect, height = "52dvh", focus, compact = false }: {
+  stores: Store[]; selected: number | null; onSelect: (s: Store) => void; height?: string; compact?: boolean;
   focus?: { lat: number; lng: number; zoom?: number; key: number } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -79,9 +80,22 @@ export default function MapView({ stores, selected, onSelect, height = "52dvh", 
       Number(b.featured) - Number(a.featured) ||
       Number(b.verified) - Number(a.verified) ||
       (b.rating || 0) - (a.rating || 0));
-    const limit = zoom < 8 ? 6 : zoom < 10 ? 12 : zoom < 12 ? 30 : 500;
-    const shown = new Set(priority.slice(0, limit).map((s) => s.id));
-    if (selId) shown.add(selId);
+    // Compact home map: at most 5 name chips. Full map scales with zoom.
+    // Then real pixel collision avoidance: a chip is only drawn if its
+    // rectangle (with padding) does not overlap an already-placed chip —
+    // the rest become small tappable dots. No more chips stuck together.
+    const limit = compact ? 5 : zoom < 8 ? 6 : zoom < 10 ? 12 : zoom < 12 ? 30 : 500;
+    const map = mapRef.current;
+    const placed: { x1: number; y1: number; x2: number; y2: number }[] = [];
+    const shown = new Set<number>();
+    for (const s of priority) {
+      if (shown.size >= limit && s.id !== selId) break;
+      const { w, h } = chipHtml(s, s.id === selId, compact);
+      const pt = map.latLngToContainerPoint([s.lat, s.lng]);
+      const box = { x1: pt.x - w / 2 - 4, y1: pt.y - h / 2 - 4, x2: pt.x + w / 2 + 4, y2: pt.y + h / 2 + 4 };
+      const clash = placed.some((b) => box.x1 < b.x2 && box.x2 > b.x1 && box.y1 < b.y2 && box.y2 > b.y1);
+      if (!clash || s.id === selId) { shown.add(s.id); placed.push(box); }
+    }
     const pts: [number, number][] = [];
     for (const s of list) {
       pts.push([s.lat, s.lng]);
@@ -96,9 +110,9 @@ export default function MapView({ stores, selected, onSelect, height = "52dvh", 
           .on("click", () => cbRef.current(s));
         continue;
       }
-      const { html, w } = chipHtml(s, s.id === selId);
+      const { html, w, h } = chipHtml(s, s.id === selId, compact);
       const icon = L.divIcon({
-        className: "pin-wrap", html, iconSize: [w, 34], iconAnchor: [Math.round(w / 2), 17],
+        className: "pin-wrap", html, iconSize: [w, h], iconAnchor: [Math.round(w / 2), Math.round(h / 2)],
       });
       L.marker([s.lat, s.lng], { icon, zIndexOffset: s.id === selId ? 1000 : isLiveNow(s) ? 500 : 0 })
         .addTo(layerRef.current)
