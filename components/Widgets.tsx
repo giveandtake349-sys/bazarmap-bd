@@ -2,6 +2,21 @@
 import { useState } from "react";
 import { Product, bn, taka, CAT_EMOJI, compressImage, DIVISIONS } from "@/lib/ui";
 
+// Shop profile logo (round) — real uploaded logo, else colored initial avatar.
+export function ShopLogo({ name, logo, color, size = 48, radius }: {
+  name: string; logo?: string; color?: string; size?: number; radius?: number;
+}) {
+  const r = radius ?? Math.round(size / 2);
+  if (logo) return <img src={logo} alt={`${name} logo`} style={{ width: size, height: size, borderRadius: r, objectFit: "cover", flex: "0 0 auto", background: "#fff" }} />;
+  return (
+    <span aria-label={`${name} logo`} style={{
+      width: size, height: size, borderRadius: r, flex: "0 0 auto", display: "inline-flex",
+      alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 800,
+      fontSize: Math.round(size * 0.42), background: `linear-gradient(135deg, ${color || "#007AFF"}, ${(color || "#007AFF")}88)`,
+    }}>{(name || "দ").trim()[0]}</span>
+  );
+}
+
 export function HeartBtn({ active, onClick, small }: { active: boolean; onClick: () => void; small?: boolean }) {
   return (
     <button aria-label="পছন্দের তালিকায় রাখুন" onClick={(e) => { e.stopPropagation(); onClick(); }}
@@ -26,8 +41,11 @@ export function ProductCard({ p, onTap, fav, onFav }: {
       <div style={{ padding: "9px 11px 11px" }}>
         <div className="prod-name">{p.name}</div>
         {p.store_name && (
-          <div style={{ color: "#8E8E93", fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {p.store_name.replace(" (ডেমো)", "")} · {p.store_district}
+          <div style={{ color: "#8E8E93", fontSize: 11.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+            <ShopLogo name={p.store_name} logo={p.store_logo_url} color={p.store_color} size={17} />
+            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {p.store_name.replace(" (ডেমো)", "")} · {p.store_district}
+            </span>
           </div>
         )}
         <div style={{ marginTop: 4 }}>

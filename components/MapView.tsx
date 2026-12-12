@@ -1,6 +1,30 @@
 "use client";
 import { useEffect, useRef } from "react";
 import type { Store } from "@/lib/ui";
+import { bn, isLiveNow, isOpenNow } from "@/lib/ui";
+
+const esc = (v: string) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+
+// Shop-name chip: round profile logo + shop name + live status.
+// Tap opens the shop's product page directly (onSelect -> storefront).
+function chipHtml(s: Store, sel: boolean): { html: string; w: number } {
+  const name = s.name.replace(/\s*\(ডেমো\)\s*$/, "");
+  const short = name.length > 18 ? name.slice(0, 17) + "…" : name;
+  const logo = s.logo_url
+    ? `<img class="shop-chip-logo" src="${esc(s.logo_url)}" alt="" />`
+    : `<span class="shop-chip-logo shop-chip-initial" style="background:linear-gradient(135deg,${esc(s.color)},${esc(s.color)}88)">${esc(name.trim()[0] || "দ")}</span>`;
+  const status = isLiveNow(s)
+    ? `<small class="shop-chip-live">● LIVE</small>`
+    : isOpenNow(s)
+      ? `<small class="shop-chip-open">● খোলা</small>`
+      : `<small class="shop-chip-rating">★ ${bn(s.rating || "—")}</small>`;
+  const w = Math.min(230, 46 + short.length * 9 + 44);
+  return {
+    w,
+    html: `<div class="shop-chip ${sel ? "selected" : ""}" title="${esc(s.name)}">${logo}<span class="shop-chip-name">${esc(short)}</span>${status}</div>`,
+  };
+}
 
 export default function MapView({ stores, selected, onSelect, height = "52dvh", focus }: {
   stores: Store[]; selected: number | null; onSelect: (s: Store) => void; height?: string;
@@ -13,6 +37,8 @@ export default function MapView({ stores, selected, onSelect, height = "52dvh", 
   cbRef.current = onSelect;
   const focusRef = useRef(focus);
   focusRef.current = focus;
+  const dataRef = useRef({ stores, selected });
+  dataRef.current = { stores, selected };
 
   useEffect(() => {
     if (focus && mapRef.current) {
@@ -33,6 +59,7 @@ export default function MapView({ stores, selected, onSelect, height = "52dvh", 
       }).addTo(map);
       mapRef.current = map;
       layerRef.current = L.layerGroup().addTo(map);
+      map.on("zoomend moveend", () => draw(L));
       draw(L);
       setTimeout(() => map.invalidateSize(), 250);
     })();
@@ -41,21 +68,43 @@ export default function MapView({ stores, selected, onSelect, height = "52dvh", 
   }, []);
 
   function draw(L: any) {
-    if (!layerRef.current) return;
+    if (!layerRef.current || !mapRef.current) return;
+    const { stores: list, selected: selId } = dataRef.current;
     layerRef.current.clearLayers();
+    const zoom = mapRef.current.getZoom();
+    // Overlap handling: fewer name chips at low zoom (live/featured/verified first),
+    // all chips appear as you zoom in.
+    const priority = [...list].sort((a, b) =>
+      Number(isLiveNow(b)) - Number(isLiveNow(a)) ||
+      Number(b.featured) - Number(a.featured) ||
+      Number(b.verified) - Number(a.verified) ||
+      (b.rating || 0) - (a.rating || 0));
+    const limit = zoom < 8 ? 6 : zoom < 10 ? 12 : zoom < 12 ? 30 : 500;
+    const shown = new Set(priority.slice(0, limit).map((s) => s.id));
+    if (selId) shown.add(selId);
     const pts: [number, number][] = [];
-    for (const s of stores) {
-      const sel = s.id === selected;
-      const icon = L.divIcon({
-        className: "pin-wrap",
-        html: `<div class="pin ${sel ? "selected" : ""}" style="background:${s.color}"><span>${s.name.trim()[0] || "দ"}</span>${s.product_count ? `<i class="pin-badge">${s.product_count}</i>` : ""}</div>`,
-        iconSize: sel ? [40, 40] : [32, 32], iconAnchor: sel ? [20, 37] : [16, 30],
-      });
-      const m = L.marker([s.lat, s.lng], { icon }).addTo(layerRef.current);
-      m.on("click", () => cbRef.current(s));
+    for (const s of list) {
       pts.push([s.lat, s.lng]);
+      if (!shown.has(s.id)) {
+        // tiny dot for hidden-at-this-zoom shops, still tappable
+        const dot = L.divIcon({
+          className: "pin-wrap",
+          html: `<div class="shop-dot" style="background:${esc(s.color)}"></div>`,
+          iconSize: [12, 12], iconAnchor: [6, 6],
+        });
+        L.marker([s.lat, s.lng], { icon: dot }).addTo(layerRef.current)
+          .on("click", () => cbRef.current(s));
+        continue;
+      }
+      const { html, w } = chipHtml(s, s.id === selId);
+      const icon = L.divIcon({
+        className: "pin-wrap", html, iconSize: [w, 34], iconAnchor: [Math.round(w / 2), 17],
+      });
+      L.marker([s.lat, s.lng], { icon, zIndexOffset: s.id === selId ? 1000 : isLiveNow(s) ? 500 : 0 })
+        .addTo(layerRef.current)
+        .on("click", () => cbRef.current(s));
     }
-    if (pts.length && mapRef.current && !selected && !focusRef.current) {
+    if (pts.length && !selId && !focusRef.current) {
       mapRef.current.fitBounds(pts, { padding: [36, 36], maxZoom: 11 });
     }
   }

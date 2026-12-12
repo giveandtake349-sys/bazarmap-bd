@@ -10,7 +10,7 @@ export async function GET(req: Request) {
   if (!c) return NextResponse.json({ error: "login করুন" }, { status: 401 });
   const p = pool();
   const orders = (await p.query(
-    `SELECT o.*, s.name AS store_name, s.whatsapp AS store_whatsapp
+    `SELECT o.*, s.name AS store_name, s.whatsapp AS store_whatsapp, s.logo_url AS store_logo_url, s.color AS store_color
      FROM orders o JOIN stores s ON s.id=o.store_id
      WHERE o.customer_id=$1 OR o.phone=$2 ORDER BY o.created_at DESC LIMIT 100`,
     [c.id, c.phone])).rows;

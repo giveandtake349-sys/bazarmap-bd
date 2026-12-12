@@ -1,35 +1,43 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, canManageStore } from "@/lib/db";
+import { pool, ensureDb, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, canManageStore, liveFields, validTime, cleanOpenDays } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   await ensureDb();
   const { id } = await ctx.params;
   const sid = parseInt(id);
   if (!sid) return NextResponse.json({ error: "not found" }, { status: 404 });
   const p = pool();
-  const { rows } = await p.query("SELECT * FROM stores WHERE id=$1 AND hidden=FALSE AND (verification_status='verified' OR is_demo=TRUE)", [sid]);
-  if (!rows[0]) return NextResponse.json({ error: "not found" }, { status: 404 });
+  const { rows } = await p.query("SELECT * FROM stores WHERE id=$1", [sid]);
+  const row0 = rows[0];
+  const isPublic = row0 && !row0.hidden && (row0.verification_status === 'verified' || row0.is_demo);
+  if (!row0 || (!isPublic && !(await canManageStore(req, row0)))) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
   const s = rows[0];
   const products = (await p.query(
     `SELECT p.*, $2 AS store_name, $3 AS store_district, $4 AS store_area, $5 AS store_color,
-     $6 AS store_whatsapp, $7 AS store_delivery_charge, $8 AS store_is_demo, $9 AS store_delivery_same, $10 AS store_delivery_other, $11 AS store_free_above, $12 AS store_advance_required
+     $6 AS store_whatsapp, $7 AS store_delivery_charge, $8 AS store_is_demo, $9 AS store_delivery_same, $10 AS store_delivery_other, $11 AS store_free_above, $12 AS store_advance_required, $13 AS store_logo_url, $14 AS store_color2
      FROM products p WHERE p.store_id=$1 ORDER BY p.id`,
-    [sid, s.name, s.district, s.area, s.color, s.whatsapp, s.delivery_charge, s.is_demo, s.delivery_same, s.delivery_other, s.free_above, s.advance_required])).rows;
+    [sid, s.name, s.district, s.area, s.color, s.whatsapp, s.delivery_charge, s.is_demo, s.delivery_same, s.delivery_other, s.free_above, s.advance_required, s.logo_url || '', s.color])).rows;
   const reviews = (await p.query("SELECT * FROM reviews WHERE store_id=$1 ORDER BY created_at DESC LIMIT 50", [sid])).rows;
   const related = (await p.query(
     `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.color,s.logo_url,s.verified,s.featured,s.is_demo,s.rating,
+     s.open_time,s.close_time,s.open_days,s.live_until,s.announcement,s.whatsapp,s.facebook,s.description,s.hours,
      (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count,
-     (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count
+     (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count,
+     (SELECT COUNT(*)::int FROM shop_follows WHERE store_id=s.id) follower_count
      FROM stores s WHERE s.id<>$1 AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE) AND (s.district=$2 OR s.category=$3)
      ORDER BY (s.district=$2) DESC, s.featured DESC, s.rating DESC LIMIT 6`,
-    [sid, s.district, s.category])).rows.map((r: any) => ({ ...r, rating: Number(r.rating) }));
+    [sid, s.district, s.category])).rows.map((r: any) => ({ ...r, rating: Number(r.rating), ...liveFields(r) }));
   const stats = (await p.query(
     `SELECT (SELECT COUNT(*)::int FROM orders WHERE store_id=$1) orders,
-     (SELECT COUNT(*)::int FROM favorites WHERE item_type='store' AND item_id=$1) favorites`, [sid])).rows[0];
+     (SELECT COUNT(*)::int FROM favorites WHERE item_type='store' AND item_id=$1) favorites,
+     (SELECT COUNT(*)::int FROM shop_follows WHERE store_id=$1) followers,
+     COALESCE((SELECT SUM(sold_count)::int FROM products WHERE store_id=$1),0) sold`, [sid])).rows[0];
   return NextResponse.json({
-    store: { ...s, rating: Number(s.rating), owner_hash: undefined, seller_id: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined, order_count: stats.orders },
+    store: { ...s, rating: Number(s.rating), owner_hash: undefined, seller_id: undefined, doc_hash: undefined, doc_photo: undefined, doc_last4: undefined, bkash: undefined, trade_license: undefined, trade_photo: undefined, order_count: stats.orders, sold_count: stats.sold, ...liveFields({ ...s, follower_count: stats.followers }) },
     products, reviews, related, stats,
   });
 }
@@ -94,6 +102,21 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (b.advance_required !== undefined) {
     vals.push(!!b.advance_required); fields.push(`advance_required=$${vals.length}`);
   }
+  if (b.open_time !== undefined) {
+    if (!validTime(b.open_time)) return NextResponse.json({ error: "খোলার সময় ঠিকমতো দিন" }, { status: 400 });
+    vals.push(b.open_time); fields.push(`open_time=$${vals.length}`);
+  }
+  if (b.close_time !== undefined) {
+    if (!validTime(b.close_time)) return NextResponse.json({ error: "বন্ধের সময় ঠিকমতো দিন" }, { status: 400 });
+    vals.push(b.close_time); fields.push(`close_time=$${vals.length}`);
+  }
+  if (b.open_days !== undefined) { vals.push(cleanOpenDays(b.open_days)); fields.push(`open_days=$${vals.length}`); }
+  if (b.announcement !== undefined) { vals.push(clean(b.announcement, 160)); fields.push(`announcement=$${vals.length}`); }
+  if (b.live !== undefined) {
+    // LIVE selling flag, auto-expires after 2 hours
+    if (b.live) fields.push(`live_until=now() + interval '2 hours'`);
+    else fields.push(`live_until=NULL`);
+  }
   if (b.verify_path !== undefined) {
     const cur = (await pool().query("SELECT facebook FROM stores WHERE id=$1", [sid])).rows[0];
     const ver = validateVerification(b, clean(b.facebook ?? cur?.facebook ?? "", 200));
@@ -108,8 +131,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   if (!fields.length) return NextResponse.json({ ok: true });
   vals.push(sid);
-  await pool().query(`UPDATE stores SET ${fields.join(",")}, updated_at=now() WHERE id=$${vals.length}`, vals);
-  return NextResponse.json({ ok: true });
+  const upd = await pool().query(
+    `UPDATE stores SET ${fields.join(",")}, updated_at=now() WHERE id=$${vals.length} RETURNING *`, vals);
+  const r = upd.rows[0];
+  return NextResponse.json({ ok: true, store: { id: r.id, ...liveFields(r) } });
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {

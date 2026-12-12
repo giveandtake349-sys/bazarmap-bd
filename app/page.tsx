@@ -3,10 +3,10 @@ import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import ShopSheet from "@/components/ShopSheet";
 import ProductSheet from "@/components/ProductSheet";
-import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields } from "@/components/Widgets";
+import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields, ShopLogo } from "@/components/Widgets";
 import {
   Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
-  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, loadCart, saveCart, CartItem, calcDelivery,
+  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, isLiveNow, parseIntent, DAY_BN, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, loadCart, saveCart, CartItem, calcDelivery,
 } from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
@@ -29,6 +29,7 @@ export default function Home() {
   const [type, setType] = useState("all");
   const [focus, setFocus] = useState<{ lat: number; lng: number; zoom?: number; key: number } | null>(null);
   const [favStores, setFavStores] = useState<Set<number>>(new Set());
+  const [followed, setFollowed] = useState<Set<number>>(new Set());
   const [favProducts, setFavProducts] = useState<Set<number>>(new Set());
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -63,7 +64,25 @@ export default function Home() {
       setFavProducts(new Set(d.product_ids || []));
     } catch { /* ignore */ }
   }
-  useEffect(() => { load(); loadFavs(); }, []);
+  async function loadFollows() {
+    try {
+      const r = await fetch("/api/follows", { headers: authHeaders() });
+      const d = await r.json();
+      setFollowed(new Set(d.store_ids || []));
+    } catch { /* ignore */ }
+  }
+  useEffect(() => { load(); loadFavs(); loadFollows(); }, []);
+  async function toggleFollow(id: number) {
+    setFollowed((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+    try {
+      const r = await fetch("/api/follows", {
+        method: "POST", headers: authHeaders(true), body: JSON.stringify({ store_id: id }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) flash(true, d.following ? "✔ দোকান follow করা হয়েছে — নতুন পণ্য আগে দেখবেন" : "Follow বাদ দেওয়া হয়েছে");
+      load();
+    } catch { loadFollows(); }
+  }
 
   async function toggleFav(kind: "store" | "product", id: number) {
     const set = kind === "store" ? setFavStores : setFavProducts;
@@ -121,24 +140,71 @@ export default function Home() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  const [dismissedIntent, setDismissedIntent] = useState<Set<string>>(new Set());
+  useEffect(() => { setDismissedIntent(new Set()); }, [query]);
+  const intent = useMemo(() => {
+    const raw = parseIntent(query, districtRows, stores.map((x) => x.area));
+    const off = (k: string) => dismissedIntent.has(k);
+    return {
+      ...raw,
+      district: off("district") ? undefined : raw.district,
+      area: off("area") ? undefined : raw.area,
+      category: off("category") ? undefined : raw.category,
+      maxPrice: off("price") ? undefined : raw.maxPrice,
+      sort: off("sort") ? undefined : raw.sort,
+      chips: raw.chips.filter((c) => !dismissedIntent.has(c.key)),
+    };
+  }, [query, districtRows, stores, dismissedIntent]);
+  const intentActive = intent.chips.length > 0;
+
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = (intentActive ? intent.text : query.trim()).toLowerCase();
     return stores.filter((s) =>
       (cat === "All" || s.category === cat) &&
+      (!intent.category || s.category === intent.category) &&
       (district === "সব জেলা" || s.district === district) &&
+      (!intent.district || s.district === intent.district) &&
+      (!intent.area || s.area.toLowerCase().includes(intent.area.toLowerCase())) &&
       (type === "all" || s.type === type) &&
       (!q || `${s.name} ${s.area} ${s.district} ${s.category} ${CAT_BN[s.category] || ""} ${s.product_names}`.toLowerCase().includes(q))
     );
-  }, [stores, query, cat, district, type]);
+  }, [stores, query, cat, district, type, intent, intentActive]);
 
   const filteredProducts = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return products.filter((p) =>
+    const q = (intentActive ? intent.text : query.trim()).toLowerCase();
+    let list = products.filter((p) =>
       (cat === "All" || p.category === cat) &&
+      (!intent.category || p.category === intent.category) &&
       (district === "সব জেলা" || p.store_district === district) &&
-      (!q || `${p.name} ${p.store_name || ""} ${p.store_area || ""} ${p.store_district || ""}`.toLowerCase().includes(q))
+      (!intent.district || p.store_district === intent.district) &&
+      (!intent.area || (p.store_area || "").toLowerCase().includes(intent.area.toLowerCase())) &&
+      (!intent.maxPrice || p.price <= intent.maxPrice) &&
+      (!q || `${p.name} ${p.store_name || ""} ${p.store_area || ""} ${p.store_district || ""} ${p.brand || ""} ${p.tags || ""}`.toLowerCase().includes(q))
     );
-  }, [products, query, cat, district]);
+    if (intent.sort === "price_low") list = [...list].sort((a, b) => a.price - b.price);
+    else if (intent.sort === "rating") list = [...list].sort((a, b) => (b.store_rating || 0) - (a.store_rating || 0));
+    else if (intent.sort === "popular") list = [...list].sort((a, b) => (b.sold_count || 0) - (a.sold_count || 0));
+    return list;
+  }, [products, query, cat, district, intent, intentActive]);
+
+  const [listening, setListening] = useState(false);
+  function voiceSearch() {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) { flash(false, "🎤 এই browser-এ voice search নেই — লিখে খুঁজুন, যেমন: মিরপুরে ১৫০০ টাকার মধ্যে পাঞ্জাবি"); return; }
+    try {
+      const rec = new SR();
+      rec.lang = "bn-BD"; rec.interimResults = false; rec.maxAlternatives = 1;
+      setListening(true);
+      rec.onresult = (e: any) => {
+        const text = e.results?.[0]?.[0]?.transcript || "";
+        if (text) setQuery(text);
+        setListening(false);
+      };
+      rec.onerror = () => { setListening(false); flash(false, "🎤 শোনা যায়নি — আবার বলুন বা লিখে খুঁজুন"); };
+      rec.onend = () => setListening(false);
+      rec.start();
+    } catch { setListening(false); flash(false, "🎤 Voice search শুরু করা যায়নি"); }
+  }
 
   const flash = (ok: boolean, text: string) => { setNotice({ ok, text }); setTimeout(() => setNotice(null), 4500); };
 
@@ -153,14 +219,47 @@ export default function Home() {
     };
   }, [query, stores, products]);
 
-  const searchBox = (onMap: boolean) => (
+  const intentChips = intent.chips.length > 0 && (
+    <div className="intent-chips" aria-label="বুঝে নেওয়া filter">
+      <span style={{ fontSize: 11.5, fontWeight: 800, color: "#8E8E93", alignSelf: "center" }}>✨ বুঝেছি:</span>
+      {intent.chips.map((c) => (
+        <button key={c.key} className="intent-chip" title="বাদ দিন"
+          onClick={() => setDismissedIntent((prev) => new Set(prev).add(c.key))}>
+          {c.label} ✕
+        </button>
+      ))}
+    </div>
+  );
+
+  const searchBox = (onMap: boolean, ai = false) => (
     <div style={{ position: "relative" }}>
-      <div className="searchbar" style={onMap ? undefined : { boxShadow: "0 1px 3px rgba(0,0,0,.06)" }}>
-        <span>🔍</span>
-        <input placeholder="দোকান, পণ্য, এলাকা বা জেলা খুঁজুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        {query && <button onClick={() => setQuery("")} aria-label="মুছুন"
-          style={{ border: 0, background: "#E5E5EA", borderRadius: "50%", width: 22, height: 22, fontWeight: 800 }}>✕</button>}
-      </div>
+      {ai ? (
+        <div className="ai-search">
+          <div className="ai-search-title">✨ কি খুঁজছো, বলো</div>
+          <div className="ai-search-sub">"মিরপুরে ১৫০০ টাকার মধ্যে পাঞ্জাবি" — এভাবে লিখলেই হবে</div>
+          <div className="ai-search-row">
+            <div className="searchbar">
+              <span>🔍</span>
+              <input placeholder="দোকান, পণ্য বা এলাকা বলুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              {query && <button onClick={() => setQuery("")} aria-label="মুছুন"
+                style={{ border: 0, background: "#E5E5EA", borderRadius: "50%", width: 22, height: 22, fontWeight: 800 }}>✕</button>}
+            </div>
+            <button className={`mic-btn ${listening ? "listening" : ""}`} onClick={voiceSearch}
+              aria-label="Voice search">🎤</button>
+          </div>
+          {intentChips}
+        </div>
+      ) : (
+        <>
+          <div className="searchbar" style={onMap ? undefined : { boxShadow: "0 1px 3px rgba(0,0,0,.06)" }}>
+            <span>🔍</span>
+            <input placeholder="দোকান, পণ্য, এলাকা বা জেলা খুঁজুন…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            {query && <button onClick={() => setQuery("")} aria-label="মুছুন"
+              style={{ border: 0, background: "#E5E5EA", borderRadius: "50%", width: 22, height: 22, fontWeight: 800 }}>✕</button>}
+          </div>
+          {intentChips}
+        </>
+      )}
       {suggestions && (suggestions.districts.length + suggestions.stores.length + suggestions.products.length > 0) && (
         <div className="suggest-box">
           {suggestions.districts.map((d) => (
@@ -171,7 +270,8 @@ export default function Home() {
           ))}
           {suggestions.stores.map((s) => (
             <button key={s.id} className="suggest-row" onClick={() => { setQuery(""); setSelected(s); }}>
-              <span>🏪</span><span style={{ flex: 1, textAlign: "left" }}><b>{s.name}</b>
+              <ShopLogo name={s.name} logo={s.logo_url} color={s.color} size={30} />
+              <span style={{ flex: 1, textAlign: "left" }}><b>{s.name}</b>
                 <span className="suggest-sub"> · {s.area}, {s.district}</span></span><span>›</span>
             </button>
           ))}
@@ -252,6 +352,16 @@ export default function Home() {
     { title: "🏪 Free দোকান খুলুন", sub: "Facebook Page 500+ follower বা Trade License", store: null },
   ];
   const promo = promos[promoIdx % promos.length];
+  const liveStores = stores.filter((x) => isLiveNow(x));
+  const openStores = stores.filter((x) => isOpenNow(x) && !isLiveNow(x))
+    .sort((a, b) => Number(b.district === district) - Number(a.district === district) || (b.rating || 0) - (a.rating || 0));
+  const followedStores = stores.filter((x) => followed.has(x.id));
+  const followedProducts = products.filter((x) => followed.has(x.store_id))
+    .sort((a, b) => b.id - a.id).slice(0, 6);
+  const followedCats = new Set(products.filter((x) => followed.has(x.store_id)).map((x) => x.category));
+  const forYou = products.filter((x) =>
+    (favCats.has(x.category) || recentCats.has(x.category) || followedCats.has(x.category)) &&
+    !recent.some((r) => r.id === x.id)).slice(0, 6);
 
   return (
     <div className="app">
@@ -275,10 +385,10 @@ export default function Home() {
             </div>
           </div>
           <div style={{ height: 11 }} />
-          {searchBox(false)}
+          {searchBox(false, true)}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 9 }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: "#8E8E93" }}>🔥 Trending:</span>
-            {["পাঞ্জাবি", "ঢাকা", "মাছ", "মোবাইল", "শাড়ি"].map((t) => (
+            {["মিরপুরে ১৫০০ টাকার মধ্যে পাঞ্জাবি", "সস্তা মাছ", "ঢাকা", "মোবাইল"].map((t) => (
               <button key={t} className="chip" style={{ padding: "5px 10px", fontSize: 12 }}
                 onClick={() => setQuery(t)}>{t}</button>
             ))}
@@ -352,15 +462,50 @@ export default function Home() {
               </div>
             </>
           )}
-          {recommended.length > 0 && (
+          {forYou.length > 0 && (
             <>
               <h2 className="section-title" style={{ fontSize: 17 }}>💡 আপনার জন্য সাজেশন</h2>
               <div className="prod-grid">
-                {recommended.map((x) => (
+                {forYou.map((x) => (
                   <ProductCard key={x.id} p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
                     onFav={(y) => toggleFav("product", y.id)} />
                 ))}
               </div>
+            </>
+          )}
+
+          {liveStores.length > 0 && (
+            <>
+              <h2 className="section-title" style={{ fontSize: 17 }}>
+                <span className="live-dot">●</span> LIVE দোকান
+              </h2>
+              <StoreList stores={liveStores} loading={false} onSelect={setSelected}
+                favIds={favStores} onFav={(id) => toggleFav("store", id)} />
+            </>
+          )}
+          {followedStores.length > 0 && (
+            <>
+              <h2 className="section-title" style={{ fontSize: 17 }}>👥 Follow করা দোকান</h2>
+              <StoreList stores={followedStores} loading={false} onSelect={setSelected}
+                favIds={favStores} onFav={(id) => toggleFav("store", id)} />
+              {followedProducts.length > 0 && (
+                <>
+                  <h3 style={{ fontSize: 14.5, margin: "14px 0 9px" }}>🆕 Follow করা দোকানের নতুন পণ্য</h3>
+                  <div className="prod-grid">
+                    {followedProducts.map((x) => (
+                      <ProductCard key={x.id} p={x} onTap={viewProduct} fav={favProducts.has(x.id)}
+                        onFav={(y) => toggleFav("product", y.id)} />
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {openStores.length > 0 && (
+            <>
+              <h2 className="section-title" style={{ fontSize: 17 }}>🟢 এখন খোলা দোকান</h2>
+              <StoreList stores={openStores.slice(0, 5)} loading={false} onSelect={setSelected}
+                favIds={favStores} onFav={(id) => toggleFav("store", id)} />
             </>
           )}
 
@@ -391,7 +536,7 @@ export default function Home() {
               <h1 className="large-title" style={{ fontSize: 24 }}>BazarMap BD</h1>
               <span className="pill pill-green">● {bn(filtered.length)}টি দোকান</span>
             </div>
-            <p className="subtitle">৬৪ জেলার দোকান এক map-এ। Pin-এ click করে দোকান দেখুন, অর্ডার করুন, WhatsApp-এ message করুন।</p>
+            <p className="subtitle">৬৪ জেলার দোকান এক map-এ। দোকানের নামে tap করলেই সরাসরি ওই দোকানের product page খুলবে।</p>
             {notice && <div className={`notice ${notice.ok ? "notice-ok" : "notice-err"}`}>{notice.text}</div>}
             {emptyDistrict || (
               <StoreList stores={filtered} loading={loading} onSelect={setSelected}
@@ -463,7 +608,8 @@ export default function Home() {
         <ShopSheet store={selected} onClose={() => setSelected(null)}
           onOpenProduct={viewProduct}
           onOpenStore={(s) => setSelected(s)}
-          favStoreIds={favStores} favProductIds={favProducts} onToggleFav={toggleFav} />
+          favStoreIds={favStores} favProductIds={favProducts} onToggleFav={toggleFav}
+          followedIds={followed} onToggleFollow={toggleFollow} flash={flash} />
       )}
       {selectedProduct && (
         <ProductSheet product={selectedProduct} onClose={() => setSelectedProduct(null)}
@@ -514,9 +660,7 @@ function StoreList({ stores, loading, onSelect, favIds, onFav }: {
     <div style={{ display: "grid", gap: 10 }}>
       {stores.map((s) => (
         <div key={s.id} className="store-card" onClick={() => onSelect(s)}>
-          <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)`, overflow: "hidden", padding: 0 }}>
-            {s.logo_url ? <img src={s.logo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : s.name.trim()[0]}
-          </div>
+          <ShopLogo name={s.name} logo={s.logo_url} color={s.color} size={50} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 800, fontSize: 15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {s.name} {s.verified && <span style={{ color: "#007AFF" }}>✔</span>}
@@ -526,7 +670,10 @@ function StoreList({ stores, loading, onSelect, favIds, onFav }: {
             </div>
             <div style={{ display: "flex", gap: 5, marginTop: 6, flexWrap: "wrap" }}>
               <span className="pill pill-gold">★ {bn(s.rating || "—")}</span>
-              <span className={`pill ${isOpenNow() ? "pill-green" : "pill-red"}`}>{isOpenNow() ? "খোলা" : "বন্ধ"}</span>
+              {isLiveNow(s)
+                ? <span className="pill pill-red">● LIVE</span>
+                : <span className={`pill ${isOpenNow(s) ? "pill-green" : "pill-red"}`}>{isOpenNow(s) ? "● খোলা" : "● বন্ধ"}</span>}
+              {(s.follower_count || 0) > 0 && <span className="pill pill-gray">👥 {bn(s.follower_count || 0)}</span>}
               <span className="pill pill-gray">{TYPE_BN[s.type]}</span>
               {s.featured && <span className="pill pill-gold">⭐ Featured</span>}
               {s.is_demo && <span className="pill pill-gray">ডেমো</span>}
@@ -755,6 +902,7 @@ function AddStore({ onDone, flash, goAccount }: {
     name: "", type: "facebook", category: "Fashion", district: "ঢাকা", area: "", whatsapp: "",
     facebook: "", description: "", hours: "সকাল ৯টা – রাত ১০টা", delivery_area: "সারাদেশ",
     delivery_charge: "60", delivery_same: "60", delivery_other: "120", free_above: "1000", advance_required: false,
+    open_time: "09:00", close_time: "22:00", open_days: "0,1,2,3,4,5,6", announcement: "",
     district_id: 0, verify_path: "facebook", verify_name: "", doc_type: "nid", doc_number: "", doc_photo: "", fb_followers: "", trade_license: "", trade_photo: "", bkash: "", agreement: false, lat: 0, lng: 0, website: "", logo_url: "", cover_url: "",
   });
   const [busy, setBusy] = useState(false);
@@ -835,15 +983,38 @@ function AddStore({ onDone, flash, goAccount }: {
       <div className="field"><label>দোকান সম্পর্কে</label>
         <textarea rows={3} placeholder="কী বিক্রি করেন, কেন আপনার দোকান সেরা…" value={f.description} onChange={(e) => set("description", e.target.value)} /></div>
 
-      <ImageField label="দোকানের logo (যদি থাকে)" value={f.logo_url} onChange={(v) => set("logo_url", v)} maxDim={320} />
+      <ImageField label="⭐ Shop profile logo — map-এ দোকানের নামের পাশে এই logo দেখাবে" value={f.logo_url} onChange={(v) => set("logo_url", v)} maxDim={320} />
       <ImageField label="Cover ছবি (যদি থাকে)" value={f.cover_url} onChange={(v) => set("cover_url", v)} maxDim={900} />
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <div className="field"><label>খোলার সময়</label>
-          <input value={f.hours} onChange={(e) => set("hours", e.target.value)} /></div>
-        <div className="field"><label>ডেলিভারি চার্জ (টাকা)</label>
-          <input inputMode="numeric" value={f.delivery_charge} onChange={(e) => set("delivery_charge", e.target.value)} /></div>
+        <div className="field"><label>খোলে (সময়)</label>
+          <input type="time" value={f.open_time} onChange={(e) => set("open_time", e.target.value)} /></div>
+        <div className="field"><label>বন্ধ হয় (সময়)</label>
+          <input type="time" value={f.close_time} onChange={(e) => set("close_time", e.target.value)} /></div>
       </div>
+      <div className="field"><label>কোন কোন দিন খোলা</label>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {DAY_BN.map((d, i) => {
+            const on = f.open_days.split(",").includes(String(i));
+            return (
+              <button type="button" key={d} className={`chip ${on ? "active" : ""}`}
+                onClick={() => {
+                  const days = new Set(f.open_days.split(",").filter(Boolean));
+                  on ? days.delete(String(i)) : days.add(String(i));
+                  set("open_days", [...days].sort().join(",") || "0,1,2,3,4,5,6");
+                }}>{d}</button>
+            );
+          })}
+        </div>
+        <div style={{ fontSize: 12, color: "#8E8E93", fontWeight: 600, marginTop: 6 }}>
+          এই সময় অনুযায়ী map-এ "● খোলা / ● বন্ধ" দেখাবে।
+        </div>
+      </div>
+      <div className="field"><label>📣 দোকানের ঘোষণা (shop page-এ দেখাবে, optional)</label>
+        <input placeholder="যেমন: ঈদ উপলক্ষে সব পণ্যে ২০% ছাড়!" value={f.announcement}
+          onChange={(e) => set("announcement", e.target.value)} /></div>
+      <div className="field"><label>ডেলিভারি চার্জ (টাকা)</label>
+        <input inputMode="numeric" value={f.delivery_charge} onChange={(e) => set("delivery_charge", e.target.value)} /></div>
       <div className="field"><label>ডেলিভারি এলাকা</label>
         <input placeholder="সারাদেশ / ঢাকার ভিতরে" value={f.delivery_area} onChange={(e) => set("delivery_area", e.target.value)} /></div>
       <DeliverySettings value={f} onChange={(patch) => setF((p) => ({ ...p, ...patch }))} />
@@ -863,7 +1034,7 @@ function AddStore({ onDone, flash, goAccount }: {
   );
 }
 
-function OrderRow({ o, seller, onStatus }: { o: Order; seller?: boolean; onStatus?: (o: Order, s: string) => void }) {
+function OrderRow({ o, seller, onStatus, flash }: { o: Order; seller?: boolean; onStatus?: (o: Order, s: string) => void; flash?: (ok: boolean, t: string) => void }) {
   const color: Record<string, string> = {
     new: "pill-blue", confirmed: "pill-gold", courier_booked: "pill-blue", shipped: "pill-gold",
     delivered: "pill-green", cancelled: "pill-red", returned: "pill-red",
@@ -913,6 +1084,30 @@ function OrderRow({ o, seller, onStatus }: { o: Order; seller?: boolean; onStatu
       {seller && o.delivery_method === "courier" && (
         <div style={{ fontSize: 11.5, color: "#8E8E93", marginTop: 7 }}>
           কুরিয়ার (Pathao/RedX/Steadfast) নিজে বুক করুন — উপরের summary copy করে কুরিয়ার app-এ বসালেই হবে।
+        </div>
+      )}
+      {!seller && o.product_id && (
+        <div style={{ marginTop: 9 }}>
+          <button className="chip" onClick={async () => {
+            const r = await fetch(`/api/products/${o.product_id}`);
+            const d = await r.json().catch(() => ({}));
+            const p = d.product;
+            if (!p) { flash?.(false, "পণ্যটি আর পাওয়া যাচ্ছে না"); return; }
+            const cart = loadCart();
+            const found = cart.find((i) => i.product_id === p.id &&
+              i.variant_size === (o.variant_size || "") && i.variant_color === (o.variant_color || ""));
+            if (found) found.qty += o.qty;
+            else cart.push({
+              product_id: p.id, store_id: p.store_id, store_name: p.store_name || o.store_name || "",
+              store_district: p.store_district || "", name: p.name, price: p.price,
+              image_url: p.image_url || "", qty: o.qty,
+              variant_size: o.variant_size || "", variant_color: o.variant_color || "",
+              delivery_same: p.store_delivery_same ?? 60, delivery_other: p.store_delivery_other ?? 120,
+              free_above: p.store_free_above ?? 1000,
+            });
+            saveCart(cart);
+            flash?.(true, "🛒 Cart-এ যোগ হয়েছে — Cart থেকে অর্ডার করুন");
+          }}>🔁 আবার কিনুন</button>
         </div>
       )}
       {!seller && onStatus && o.status === "new" && (
@@ -1107,9 +1302,7 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
               {mine.map((s) => (
                 <div key={s.id} className="card">
                   <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                    <div className="avatar" style={{ background: `linear-gradient(135deg, ${s.color}, ${s.color}88)`, overflow: "hidden", padding: 0 }}>
-                      {s.logo_url ? <img src={s.logo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : s.name.trim()[0]}
-                    </div>
+                    <ShopLogo name={s.name} logo={s.logo_url} color={s.color} size={50} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <b>{s.name}</b>
                       <div style={{ color: "#8E8E93", fontSize: 12.5, fontWeight: 600 }}>
@@ -1138,6 +1331,21 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
                   )}
                   <div style={{ display: "flex", gap: 7, marginTop: 12, flexWrap: "wrap" }}>
                     <button className="btn btn-soft btn-sm" onClick={() => onSelect(s)}>দোকান দেখুন</button>
+                    <button className="btn btn-sm" style={isLiveNow(s)
+                      ? { background: "#DC2626", color: "#fff" }
+                      : { background: "#FFECEC", color: "#DC2626" }}
+                      onClick={async () => {
+                        const r = await fetch(`/api/stores/${s.id}`, {
+                          method: "PATCH", headers: authHeaders(true),
+                          body: JSON.stringify({ live: !isLiveNow(s) }),
+                        });
+                        if (r.ok) {
+                          flash(true, isLiveNow(s) ? "LIVE বন্ধ হয়েছে" : "🔴 LIVE চালু! Map-এ ● LIVE দেখাবে (২ ঘণ্টা)");
+                          loadMine(); reload();
+                        } else flash(false, "LIVE বদলানো যায়নি");
+                      }}>
+                      {isLiveNow(s) ? "● LIVE চলছে — বন্ধ করুন" : "🔴 LIVE বিক্রি শুরু করুন"}
+                    </button>
                     <button className="btn btn-primary btn-sm" onClick={() => {
                       const next = openId === s.id ? null : s.id;
                       setOpenId(next); if (next) loadProducts(s.id);
@@ -1151,6 +1359,8 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
                           delivery_area: s.delivery_area, delivery_charge: s.delivery_charge,
                           delivery_same: s.delivery_same ?? 60, delivery_other: s.delivery_other ?? 120,
                           free_above: s.free_above ?? 1000, advance_required: !!s.advance_required,
+                          open_time: s.open_time || "09:00", close_time: s.close_time || "22:00",
+                          open_days: s.open_days || "0,1,2,3,4,5,6", announcement: s.announcement || "",
                           logo_url: s.logo_url || "", cover_url: s.cover_url || "" });
                       }
                     }}>✏️ Edit</button>
@@ -1177,14 +1387,34 @@ function MyStores({ onSelect, flash, reload, goAdd }: {
                         <input value={edit.facebook || ""} onChange={(e) => setEdit({ ...edit, facebook: e.target.value })} /></div>
                       <div className="field"><label>বিবরণ</label>
                         <textarea rows={2} value={edit.description || ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></div>
-                      <ImageField label="Logo" value={edit.logo_url || ""} onChange={(v) => setEdit({ ...edit, logo_url: v })} maxDim={320} />
+                      <ImageField label="⭐ Shop profile logo — map-এ নামের পাশে দেখাবে" value={edit.logo_url || ""} onChange={(v) => setEdit({ ...edit, logo_url: v })} maxDim={320} />
                       <ImageField label="Cover ছবি" value={edit.cover_url || ""} onChange={(v) => setEdit({ ...edit, cover_url: v })} maxDim={900} />
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                        <div className="field"><label>খোলার সময়</label>
-                          <input value={edit.hours || ""} onChange={(e) => setEdit({ ...edit, hours: e.target.value })} /></div>
-                        <div className="field"><label>ডেলিভারি চার্জ</label>
-                          <input inputMode="numeric" value={edit.delivery_charge ?? ""} onChange={(e) => setEdit({ ...edit, delivery_charge: e.target.value })} /></div>
+                        <div className="field"><label>খোলে (সময়)</label>
+                          <input type="time" value={edit.open_time || "09:00"} onChange={(e) => setEdit({ ...edit, open_time: e.target.value })} /></div>
+                        <div className="field"><label>বন্ধ হয় (সময়)</label>
+                          <input type="time" value={edit.close_time || "22:00"} onChange={(e) => setEdit({ ...edit, close_time: e.target.value })} /></div>
                       </div>
+                      <div className="field"><label>কোন কোন দিন খোলা</label>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {DAY_BN.map((d, i) => {
+                            const on = String(edit.open_days || "").split(",").includes(String(i));
+                            return (
+                              <button type="button" key={d} className={`chip ${on ? "active" : ""}`}
+                                onClick={() => {
+                                  const days = new Set(String(edit.open_days || "").split(",").filter(Boolean));
+                                  on ? days.delete(String(i)) : days.add(String(i));
+                                  setEdit({ ...edit, open_days: [...days].sort().join(",") || "0,1,2,3,4,5,6" });
+                                }}>{d}</button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="field"><label>📣 দোকানের ঘোষণা (optional)</label>
+                        <input placeholder="যেমন: আজ সব পণ্যে ২০% ছাড়!" value={edit.announcement || ""}
+                          onChange={(e) => setEdit({ ...edit, announcement: e.target.value })} /></div>
+                      <div className="field"><label>ডেলিভারি চার্জ</label>
+                        <input inputMode="numeric" value={edit.delivery_charge ?? ""} onChange={(e) => setEdit({ ...edit, delivery_charge: e.target.value })} /></div>
                       <DeliverySettings value={edit} onChange={(patch) => setEdit({ ...edit, ...patch })} />
                       <button className="btn btn-primary" onClick={() => saveEdit(s)}>Save করুন</button>
                     </div>
@@ -1565,7 +1795,7 @@ function CustomerAccount({ flash, onCancelOrder, goAdd, goGuest, goMine }: {
           {orders.length === 0
             ? <EmptyState icon="🛒" title="এখনো কোনো অর্ডার নেই" sub="অর্ডার করলেই এখানে status সহ দেখা যাবে।" />
             : <div style={{ display: "grid", gap: 9 }}>
-                {orders.map((o) => <OrderRow key={o.id} o={o} onStatus={onCancelOrder} />)}
+                {orders.map((o) => <OrderRow key={o.id} o={o} onStatus={onCancelOrder} flash={flash} />)}
               </div>}
         </>
       )}
@@ -1600,6 +1830,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
 }) {
   const [section, setSection] = useState<"account" | "fav" | "orders" | "plans">("account");
   const [favData, setFavData] = useState<{ stores: Store[]; products: Product[] }>({ stores: [], products: [] });
+  const [followedStores, setFollowedStores] = useState<Store[]>([]);
   const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [adminKey, setAdminKey] = useState("");
   const [admin, setAdmin] = useState<any>(null);
@@ -1608,6 +1839,9 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
     const r = await fetch("/api/favorites", { headers: authHeaders() });
     const d = await r.json().catch(() => ({}));
     setFavData({ stores: d.stores || [], products: d.products || [] });
+    const rf = await fetch("/api/follows", { headers: authHeaders() });
+    const df = await rf.json().catch(() => ({}));
+    setFollowedStores(df.stores || []);
   }
   async function loadOrders() {
     const r = await fetch("/api/orders", { headers: authHeaders() });
@@ -1666,8 +1900,15 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
 
       {section === "account" && <CustomerAccount flash={flash} onCancelOrder={cancelOrder} goAdd={goAdd} goGuest={goGuest} goMine={goMine} />}
 
+      {section === "fav" && followedStores.length > 0 && (
+        <>
+          <h2 className="section-title">👥 Follow করা দোকান</h2>
+          <StoreList stores={followedStores} loading={false} onSelect={onSelectStore}
+            favIds={favStores} onFav={(id) => onToggleFav("store", id)} />
+        </>
+      )}
       {section === "fav" && (
-        favData.stores.length === 0 && favData.products.length === 0
+        favData.stores.length === 0 && favData.products.length === 0 && followedStores.length === 0
           ? <EmptyState icon="♡" title="পছন্দের তালিকা খালি" sub="দোকান বা পণ্যের ♥ button-এ click করলেই এখানে জমা হবে।" />
           : <>
               {favData.stores.length > 0 && (
@@ -1695,7 +1936,7 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
         myOrders.length === 0
           ? <EmptyState icon="🛒" title="এখনো কোনো অর্ডার করেননি" sub="পণ্যে click করে 'অর্ডার করুন' দিলেই অর্ডার এখানে দেখা যাবে।" />
           : <div style={{ display: "grid", gap: 9 }}>
-              {myOrders.map((o) => <OrderRow key={o.id} o={o} onStatus={cancelOrder} />)}
+              {myOrders.map((o) => <OrderRow key={o.id} o={o} onStatus={cancelOrder} flash={flash} />)}
             </div>
       )}
 

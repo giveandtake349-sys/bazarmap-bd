@@ -4,7 +4,7 @@ import {
   Product, Review, bn, taka, CAT_EMOJI, CAT_BN, ownerToken, calcDelivery, DIVISIONS,
   DELIVERY_METHOD_BN, savedCustomer, loadCart, saveCart, productImages, stars,
 } from "@/lib/ui";
-import { ProductCard, HeartBtn } from "@/components/Widgets";
+import { ProductCard, HeartBtn, ShopLogo } from "@/components/Widgets";
 
 export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenProduct, favIds, onToggleFav, flash, onCategory, onCart }: {
   product: Product;
@@ -25,6 +25,7 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   const [size, setSize] = useState("");
   const [color, setColor] = useState("");
   const [ordering, setOrdering] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [qty, setQty] = useState(1);
   const [form, setForm] = useState({ customer_name: "", phone: "", address: "", note: "", website: "" });
   const [method, setMethod] = useState<"courier" | "own" | "pickup">("courier");
@@ -38,7 +39,7 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
   useEffect(() => { fetch("/api/districts").then((r) => r.json()).then((d) => setDistrictRows(d.districts || [])).catch(() => {}); }, []);
 
   useEffect(() => {
-    setP(product); setDone(null); setOrdering(false); setQty(1); setMethod("courier");
+    setP(product); setDone(null); setOrdering(false); setConfirming(false); setQty(1); setMethod("courier");
     setImgIdx(0); setSize(""); setColor("");
     setDistrict(product.store_district || "ঢাকা");
     const acc = savedCustomer();
@@ -252,9 +253,7 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
 
           {p.store_name && (
             <button className="store-strip" onClick={() => onOpenStoreId(p.store_id)}>
-              <span className="avatar" style={{ width: 44, height: 44, fontSize: 17, borderRadius: 13, background: `linear-gradient(135deg, ${p.store_color || "#007AFF"}, ${(p.store_color || "#007AFF")}88)` }}>
-                {p.store_name.trim()[0]}
-              </span>
+              <ShopLogo name={p.store_name} logo={p.store_logo_url} color={p.store_color} size={46} />
               <span style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
                 <span style={{ display: "block", fontWeight: 800, fontSize: 14.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                   {p.store_name} {p.store_verified && <span style={{ color: "#007AFF" }}>✔</span>}
@@ -411,6 +410,33 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
         </div>
       </div>
 
+      {confirming && !done && (
+        <div className="confirm-sheet" onClick={() => setConfirming(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ maxHeight: "88dvh" }}>
+            <div className="handle" />
+            <div style={{ padding: "6px 16px 18px" }}>
+              <h3 style={{ margin: "4px 0 12px", fontSize: 17 }}>⚡ এক tap-এ অর্ডার নিশ্চিত করুন</h3>
+              <div className="group" style={{ marginBottom: 12 }}>
+                <div className="group-row"><span>{p.name} × {bn(qty)}{size ? ` · ${size}` : ""}{color ? ` · ${color}` : ""}</span><b>{taka(p.price * qty)}</b></div>
+                <div className="group-row"><span>🚚 ডেলিভারি ({district})</span><b>{delivery ? taka(delivery) : "ফ্রি"}</b></div>
+                <div className="group-row"><span><b>সর্বমোট COD</b></span><b style={{ color: "#007AFF", fontSize: 17 }}>{taka(total)}</b></div>
+                <div className="group-row"><span>📍 ঠিকানা</span>
+                  <b style={{ textAlign: "right", maxWidth: "62%" }}>{form.customer_name} · {form.phone}<br />{form.address}</b></div>
+              </div>
+              <button className="btn btn-primary" disabled={busy}
+                onClick={async () => { await placeOrder(); setConfirming(false); }}>
+                {busy ? "অর্ডার হচ্ছে…" : `✔ নিশ্চিত করুন · COD ${taka(total)}`}
+              </button>
+              <button className="btn btn-soft" style={{ marginTop: 8 }}
+                onClick={() => { setConfirming(false); setOrdering(true);
+                  setTimeout(() => document.getElementById("order-form")?.scrollIntoView({ behavior: "smooth" }), 80); }}>
+                ঠিকানা / ডেলিভারি বদলান
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Sticky bottom bar */}
       <div className="product-bottombar">
         {p.store_whatsapp && (
@@ -423,8 +449,13 @@ export default function ProductSheet({ product, onClose, onOpenStoreId, onOpenPr
         <button className="btn btn-primary" style={{ flex: 1.2 }} disabled={p.stock === "out" || p.stock_qty === 0}
           onClick={() => {
             if (!variantOk()) return;
-            setOrdering(true);
-            setTimeout(() => document.getElementById("order-form")?.scrollIntoView({ behavior: "smooth" }), 80);
+            const acc = savedCustomer();
+            if (acc && acc.customer.name && acc.customer.phone && acc.customer.address && acc.customer.district) {
+              setConfirming(true); // one-tap: saved address, just confirm total
+            } else {
+              setOrdering(true);
+              setTimeout(() => document.getElementById("order-form")?.scrollIntoView({ behavior: "smooth" }), 80);
+            }
           }}>
           {p.stock === "out" || p.stock_qty === 0 ? "স্টক শেষ" : "⚡ Buy Now"}
         </button>

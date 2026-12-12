@@ -11,7 +11,10 @@ export type Store = {
   order_count?: number;
   delivery_same?: number; delivery_other?: number; free_above?: number; advance_required?: boolean;
   verification_status?: string; verify_path?: string; reject_reason?: string;
-  verification_level?: number; doc_verified?: boolean;
+  verification_level?: number; doc_verified?: boolean; district_id?: number | null;
+  open_time?: string; close_time?: string; open_days?: string; announcement?: string;
+  live_until?: string | null; open_now?: boolean; is_live?: boolean; follower_count?: number;
+  sold_count?: number;
 };
 export type Product = {
   id: number; store_id: number; name: string; price: number; old_price: number | null;
@@ -23,6 +26,7 @@ export type Product = {
   stock_qty?: number; weight?: string; return_days?: number; warranty?: string; tags?: string;
   sku?: string; sold_count?: number; favorite_count?: number; product_rating?: number;
   product_review_count?: number; store_rating?: number; store_verified?: boolean;
+  store_logo_url?: string; created_at?: string;
 };
 export type Review = { id: number; author: string; rating: number; text: string; created_at: string };
 export type Order = {
@@ -83,7 +87,109 @@ export function track(storeId: number, kind: "view" | "whatsapp" | "call") {
   } catch { /* ignore */ }
 }
 
-export const isOpenNow = () => { const h = new Date().getHours(); return h >= 8 && h < 22; };
+// Open-now from the store's real hours (server computes Asia/Dhaka; client fallback same math).
+export function isOpenNow(store?: { open_time?: string; close_time?: string; open_days?: string; open_now?: boolean } | null): boolean {
+  if (store && typeof store.open_now === "boolean") return store.open_now;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Dhaka", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((x) => x.type === t)?.value || "";
+  const days: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const day = days[get("weekday")] ?? 0;
+  const minutes = (parseInt(get("hour")) % 24) * 60 + parseInt(get("minute"));
+  const toMin = (t: any, d: number) => { const m = String(t ?? "").match(/^(\d{1,2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : d; };
+  const open = toMin(store?.open_time, 540), close = toMin(store?.close_time, 1320);
+  const openDays = String(store?.open_days ?? "0,1,2,3,4,5,6").split(",").map((x) => parseInt(x));
+  if (close > open) return openDays.includes(day) && minutes >= open && minutes < close;
+  return (openDays.includes(day) && minutes >= open) || (openDays.includes((day + 6) % 7) && minutes < close);
+}
+export const isLiveNow = (s?: { is_live?: boolean; live_until?: string | null } | null) =>
+  !!s && (typeof s.is_live === "boolean" ? s.is_live : !!s.live_until && new Date(s.live_until).getTime() > Date.now());
+export const fmtTime12 = (t?: string) => {
+  const m = String(t ?? "").match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return t || "";
+  let h = +m[1]; const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12;
+  return `${bn(h)}:${bn(m[2])} ${ap}`;
+};
+export const DAY_BN = ["রবি", "সোম", "মঙ্গল", "বুধ", "বৃহঃ", "শুক্র", "শনি"];
+
+// ---- Intent search: natural Bangla/Banglish -> filters ----
+export type Intent = {
+  district?: string; area?: string; category?: string; maxPrice?: number;
+  sort?: "price_low" | "rating" | "popular"; text: string;
+  chips: { key: string; label: string }[];
+};
+const CAT_KEYWORDS: [string, string[]][] = [
+  ["Fashion", ["পাঞ্জাবি", "panjabi", "শাড়ি", "saree", "shari", "টি-শার্ট", "t-shirt", "জিন্স", "jeans", "শার্ট", "shirt", "খাদি", "ফ্যাশন", "fashion", "জামা", "প্যান্ট"]],
+  ["Electronics", ["মোবাইল", "mobile", "phone", "ফোন", "ইয়ারবাড", "earbud", "গ্যাজেট", "gadget", "চার্জার", "charger", "স্মার্ট ওয়াচ", "smart watch", "ইলেকট্রনিক্স", "electronics", "হেডফোন"]],
+  ["Food", ["মাছ", "mach", "fish", "ইলিশ", "চিংড়ি", "আম", "mango", "খাবার", "food", "রুপচাঁদা", "রুই"]],
+  ["Grocery", ["চা", "tea", "মধু", "honey", "মুদি", "grocery", "চাল", "ডাল"]],
+  ["Beauty", ["সিরাম", "serum", "বিউটি", "beauty", "মেকআপ", "makeup", "লিপস্টিক", "সানস্ক্রিন", "স্কিনকেয়ার"]],
+  ["Home", ["ল্যাম্প", "lamp", "ঘড়ি", "clock", "হোম", "home", "ডেকর", "decor", "ফার্নিচার"]],
+  ["Services", ["সার্ভিস", "service", "ac ", "এসি", "ইলেকট্রিশিয়ান", "প্লাম্বিং"]],
+];
+export function parseIntent(raw: string, districtRows: any[], areas: string[]): Intent {
+  const q0 = String(raw || "").trim();
+  const q = q0.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d))).toLowerCase();
+  const intent: Intent = { text: "", chips: [] };
+  if (!q) return intent;
+  let rest = " " + q + " ";
+  // max price: "1500 takar moddhe", "১৫০০ টাকার মধ্যে", "under 1500", "৳1500"
+  const priceM = rest.match(/(?:under|below|max|সর্বোচ্চ|এর মধ্যে|er moddhe)\s*(?:৳|tk\.?|taka)?\s*(\d{3,7})/)
+    || rest.match(/(?:৳|tk\.?\s*)?(\d{3,7})\s*(?:টাকার মধ্যে|টাকার ভিতরে|টাকার নিচে|takar moddhe|takar vitore|takar niche|টাকা|taka|tk\b)/)
+    || rest.match(/৳\s*(\d{3,7})/);
+  if (priceM) {
+    intent.maxPrice = parseInt(priceM[1]);
+    intent.chips.push({ key: "price", label: `💰 ≤${taka(intent.maxPrice)}` });
+    rest = rest.replace(priceM[0], " ");
+  }
+  // district (Bangla or English name)
+  for (const d of districtRows) {
+    const bnName = String(d.name || "").toLowerCase(), enName = String(d.en || "").toLowerCase();
+    if ((bnName && rest.includes(bnName)) || (enName && rest.includes(enName))) {
+      intent.district = d.name;
+      intent.chips.push({ key: "district", label: `📍 ${d.name}` });
+      rest = rest.replace(bnName, " ").replace(enName, " ");
+      break;
+    }
+  }
+  // area (first word of a real store area, e.g. মিরপুর)
+  if (!intent.district) {
+    const bases = [...new Set(areas.map((a) => String(a || "").split(/[\s,]+/)[0]).filter((a) => a.length >= 3))];
+    for (const base of bases) {
+      if (rest.includes(base.toLowerCase())) {
+        intent.area = base;
+        intent.chips.push({ key: "area", label: `📍 ${base}` });
+        rest = rest.replace(base.toLowerCase(), " ");
+        break;
+      }
+    }
+  }
+  // category keyword
+  for (const [cat, words] of CAT_KEYWORDS) {
+    const hit = words.find((w) => rest.includes(w));
+    if (hit) {
+      intent.category = cat;
+      intent.chips.push({ key: "category", label: `${CAT_EMOJI[cat]} ${CAT_BN[cat]}` });
+      rest = rest.replace(hit, " ");
+      break;
+    }
+  }
+  // sort intent
+  if (/(সস্তা|sosta|কম দাম|cheap|kom dam)/.test(rest)) {
+    intent.sort = "price_low"; intent.chips.push({ key: "sort", label: "↕️ কম দাম আগে" });
+    rest = rest.replace(/(সস্তা|sosta|কম দাম|cheap|kom dam)/g, " ");
+  } else if (/(সেরা|best|ভালো rating|top rated)/.test(rest)) {
+    intent.sort = "rating"; intent.chips.push({ key: "sort", label: "⭐ সেরা rating" });
+    rest = rest.replace(/(সেরা|best|ভালো rating|top rated)/g, " ");
+  } else if (/(জনপ্রিয়|popular|বেশি বিক্রি)/.test(rest)) {
+    intent.sort = "popular"; intent.chips.push({ key: "sort", label: "🔥 জনপ্রিয় আগে" });
+    rest = rest.replace(/(জনপ্রিয়|popular|বেশি বিক্রি)/g, " ");
+  }
+  const stop = ["এর", "মধ্যে", "moddhe", "চাই", "chai", "খুঁজছি", "khujchi", "দোকান", "dokan", "পণ্য", "product", "কিনতে", "kinte", "আছে", "ase", "কি", "ki", "বলো", "bolo", "এ", "তে", "e", "te", "এর মধ্যে"];
+  intent.text = rest.split(/\s+/).filter((w) => w.length >= 2 && !stop.includes(w)).join(" ").trim();
+  return intent;
+}
 export const stars = (r: number) => "★".repeat(Math.round(r)) + "☆".repeat(5 - Math.round(r));
 
 // Compress an uploaded image client-side to a small JPEG data URL for DB storage.

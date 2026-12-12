@@ -174,6 +174,21 @@ export async function ensureDb(): Promise<void> {
         ALTER TABLE favorites ADD COLUMN IF NOT EXISTS customer_id INT REFERENCES customers(id) ON DELETE CASCADE;
         CREATE INDEX IF NOT EXISTS idx_stores_seller ON stores(seller_id);
         CREATE INDEX IF NOT EXISTS idx_favorites_customer ON favorites(customer_id);
+        -- 2035 live layer: real opening hours, LIVE flag, announcement, follows
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS open_time TEXT NOT NULL DEFAULT '09:00';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS close_time TEXT NOT NULL DEFAULT '22:00';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS open_days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS announcement TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS live_until TIMESTAMPTZ;
+        CREATE TABLE IF NOT EXISTS shop_follows (
+          id SERIAL PRIMARY KEY,
+          device_hash TEXT NOT NULL, customer_id INT REFERENCES customers(id) ON DELETE CASCADE,
+          store_id INT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE(device_hash, store_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_follows_customer ON shop_follows(customer_id);
+        CREATE INDEX IF NOT EXISTS idx_follows_store ON shop_follows(store_id);
       `);
       for (const d of ALL_DISTRICTS) {
         await p.query(
@@ -188,6 +203,21 @@ export async function ensureDb(): Promise<void> {
                      WHERE o.district_id IS NULL AND d.name_bn=o.district`);
       await p.query(`UPDATE customers c SET district_id=d.id FROM districts d
                      WHERE c.district_id IS NULL AND d.name_bn=c.district`);
+      const demoHours: Record<string, [string, string]> = {
+        "মিরপুর ফ্যাশন হাউস (ডেমো)": ["10:00", "22:00"],
+        "ধানমন্ডি গ্যাজেট জোন (ডেমো)": ["10:00", "21:00"],
+        "চট্টগ্রাম সি-ফুড বাজার (ডেমো)": ["07:00", "21:00"],
+        "সিলেট টি বাজার (ডেমো)": ["09:00", "22:00"],
+        "রাজশাহী ম্যাংগো পয়েন্ট (ডেমো)": ["08:00", "22:00"],
+        "খুলনা ফ্রেশ ফিশ (ডেমো)": ["06:00", "14:00"],
+        "রংপুর হোম ডেকর (ডেমো)": ["09:00", "21:00"],
+        "বরিশাল বিউটি কর্নার (ডেমো)": ["10:00", "21:00"],
+        "কুমিল্লা খাদি হাউস (ডেমো)": ["09:00", "21:00"],
+        "উত্তরা হোম সার্ভিস (ডেমো)": ["08:00", "22:00"],
+      };
+      for (const [name, [o, c]] of Object.entries(demoHours)) {
+        await p.query("UPDATE stores SET open_time=$1, close_time=$2 WHERE is_demo=TRUE AND name=$3", [o, c, name]);
+      }
       const { rows } = await p.query("SELECT COUNT(*)::int AS c FROM stores");
       if (rows[0].c === 0) await seed(p);
     })().catch((e) => { global.__bmReady = undefined; throw e; });
@@ -351,6 +381,8 @@ export async function claimDeviceData(customerId: number, ownerToken: string) {
     [customerId, hash(ownerToken)]);
   await p.query("UPDATE favorites SET customer_id=$1 WHERE device_hash=$2 AND customer_id IS NULL",
     [customerId, hash(ownerToken)]);
+  await p.query("UPDATE shop_follows SET customer_id=$1 WHERE device_hash=$2 AND customer_id IS NULL",
+    [customerId, hash(ownerToken)]);
 }
 
 // A store is manageable by its seller account (any device) or legacy device token.
@@ -364,3 +396,39 @@ export async function canManageStore(req: Request, store: any): Promise<boolean>
   }
   return false;
 }
+
+// ---- 2035 live layer helpers (server-side, Asia/Dhaka) ----
+export function dhakaNow(): { day: number; minutes: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Dhaka", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((x) => x.type === t)?.value || "";
+  const days: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return { day: days[get("weekday")] ?? 0, minutes: (parseInt(get("hour")) % 24) * 60 + parseInt(get("minute")) };
+}
+const toMin = (t: any, dflt: number) => {
+  const m = String(t ?? "").match(/^(\d{1,2}):(\d{2})$/);
+  return m ? Math.min(23, +m[1]) * 60 + Math.min(59, +m[2]) : dflt;
+};
+export function storeOpenNow(r: any): boolean {
+  const { day, minutes } = dhakaNow();
+  const days = String(r.open_days ?? "0,1,2,3,4,5,6").split(",").map((x: string) => parseInt(x));
+  const open = toMin(r.open_time, 540), close = toMin(r.close_time, 1320);
+  if (close > open) return days.includes(day) && minutes >= open && minutes < close;
+  // overnight shop (e.g. 18:00-02:00)
+  return (days.includes(day) && minutes >= open) || (days.includes((day + 6) % 7) && minutes < close);
+}
+export const storeIsLive = (r: any) => !!r.live_until && new Date(r.live_until).getTime() > Date.now();
+export function liveFields(r: any) {
+  return {
+    open_time: r.open_time ?? "09:00", close_time: r.close_time ?? "22:00",
+    open_days: r.open_days ?? "0,1,2,3,4,5,6", announcement: r.announcement ?? "",
+    live_until: r.live_until ?? null, open_now: storeOpenNow(r), is_live: storeIsLive(r),
+    follower_count: r.follower_count ?? 0,
+  };
+}
+export const validTime = (v: any) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v ?? ""));
+export const cleanOpenDays = (v: any) => {
+  const days = [...new Set(String(v ?? "").split(",").map((x) => parseInt(x)).filter((d) => d >= 0 && d <= 6))];
+  return days.length ? days.sort().join(",") : "0,1,2,3,4,5,6";
+};

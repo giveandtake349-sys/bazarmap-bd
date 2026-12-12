@@ -24,7 +24,7 @@ export async function GET(req: Request) {
   const products = productIds.length ? (await p.query(
     `SELECT p.*, s.name AS store_name, s.district AS store_district, s.area AS store_area,
      s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
-     s.is_demo AS store_is_demo
+     s.is_demo AS store_is_demo, s.logo_url AS store_logo_url
      FROM products p JOIN stores s ON s.id=p.store_id
      WHERE p.id=ANY($1) AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)`, [productIds])).rows : [];
   return NextResponse.json({
