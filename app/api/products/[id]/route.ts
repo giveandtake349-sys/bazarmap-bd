@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, canManageStore, CATEGORIES, validImage } from "@/lib/db";
+import { pool, ensureDb, canManageStore, CATEGORIES, validImage, similarityScore, deliveryCharge } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   await ensureDb();
   const pid = parseInt((await ctx.params).id);
   const p = pool();
@@ -30,9 +30,31 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
      FROM reviews WHERE product_id=$1`, [pid])).rows[0];
   const productReviews = (await p.query(
     "SELECT * FROM reviews WHERE product_id=$1 ORDER BY created_at DESC LIMIT 30", [pid])).rows;
+  // Price comparison: similar products in OTHER verified shops, total =
+  // price + courier delivery to the customer's district, cheapest first.
+  const custDistrict = new URL(req.url).searchParams.get("district") || product.store_district;
+  const candidates = (await p.query(
+    `${join} AND p.store_id<>$1 AND (p.category=$2 OR s.category=$2) AND p.stock<>'out' LIMIT 200`,
+    [product.store_id, product.category || product.store_category])).rows;
+  const withTotal = (x: any, isSelf: boolean) => {
+    const charge = deliveryCharge(
+      { district: x.store_district, delivery_same: x.store_delivery_same,
+        delivery_other: x.store_delivery_other, free_above: x.store_free_above },
+      "courier", custDistrict, x.price);
+    return { ...x, is_self: isSelf, delivery_to_you: charge, total_to_you: x.price + charge };
+  };
+  const compared = candidates
+    .map((x: any) => ({ x, score: similarityScore(product, x) }))
+    .filter(({ score }: any) => score >= 0.34)
+    .sort((a: any, b: any) => b.score - a.score).slice(0, 8)
+    .map(({ x }: any) => withTotal(x, false));
+  const comparison = compared.length
+    ? [withTotal(product, true), ...compared].sort((a: any, b: any) => a.total_to_you - b.total_to_you)
+    : [];
   return NextResponse.json({
     product: { ...product, favorite_count: fav.c, product_rating: Number(rev.avg), product_review_count: rev.c },
-    same_store: sameStore, similar, reviews: productReviews,
+    same_store: sameStore, similar, reviews: productReviews, comparison,
+    compare_district: custDistrict,
   });
 }
 
@@ -89,6 +111,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     await pool().query("UPDATE products SET images=$1, image_url=$2 WHERE id=$3",
       [JSON.stringify(imgs), imgs[0] || "", pid]);
   }
+  if (b.damadam_enabled !== undefined)
+    await pool().query("UPDATE products SET damadam_enabled=$1 WHERE id=$2", [!!b.damadam_enabled, pid]);
+  if (b.damadam_min_pct !== undefined && Number.isFinite(parseInt(b.damadam_min_pct)))
+    await pool().query("UPDATE products SET damadam_min_pct=$1 WHERE id=$2",
+      [Math.max(0, Math.min(100, parseInt(b.damadam_min_pct))), pid]);
   await pool().query("UPDATE products SET updated_at=now() WHERE id=$1", [pid]);
   return NextResponse.json({ ok: true });
 }

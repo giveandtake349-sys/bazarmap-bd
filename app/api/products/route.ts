@@ -21,7 +21,7 @@ export async function GET(req: Request) {
   const { rows } = await pool().query(
     `SELECT p.*, s.name AS store_name, s.district AS store_district, s.area AS store_area,
      s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
-     s.is_demo AS store_is_demo, s.plan AS store_plan, s.plan_expires_at AS store_plan_expires_at, s.category AS store_category, s.logo_url AS store_logo_url, s.rating AS store_rating, s.verified AS store_verified
+     s.is_demo AS store_is_demo, s.damadam_enabled AS store_damadam_enabled, s.plan AS store_plan, s.plan_expires_at AS store_plan_expires_at, s.category AS store_category, s.logo_url AS store_logo_url, s.rating AS store_rating, s.verified AS store_verified
      FROM products p JOIN stores s ON s.id=p.store_id
      WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)
        AND ($1='' OR p.category=$1 OR s.category=$1)
@@ -71,14 +71,15 @@ export async function POST(req: Request) {
   }
   const stockQty = Number.isFinite(parseInt(b.stock_qty)) ? Math.max(0, Math.min(100000, parseInt(b.stock_qty))) : -1;
   const ins = await pool().query(
-    `INSERT INTO products (store_id,name,price,old_price,category,description,image_url,stock,images,brand,subcategory,sizes,colors,stock_qty,weight,return_days,warranty,tags,sku)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
+    `INSERT INTO products (store_id,name,price,old_price,category,description,image_url,stock,images,brand,subcategory,sizes,colors,stock_qty,weight,return_days,warranty,tags,sku,damadam_enabled,damadam_min_pct)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
     [sid, name, price, old > price ? old : null, CATEGORIES.includes(b.category) ? b.category : rows[0].category,
      clean(b.description, 2000), images[0] || image, stockQty === 0 ? "out" : stock,
      JSON.stringify(images), clean(b.brand, 60), clean(b.subcategory, 60),
      clean(b.sizes, 200), clean(b.colors, 200), stockQty, clean(b.weight, 40),
      Math.max(0, Math.min(90, parseInt(b.return_days) || 7)), clean(b.warranty, 120),
-     clean(b.tags, 300), clean(b.sku, 60)]
+     clean(b.tags, 300), clean(b.sku, 60), b.damadam_enabled !== false,
+     Math.max(0, Math.min(100, parseInt(b.damadam_min_pct) || 0))]
   );
   return NextResponse.json({ product: ins.rows[0] }, { status: 201 });
 }

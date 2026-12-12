@@ -201,6 +201,33 @@ export async function ensureDb(): Promise<void> {
         );
         CREATE INDEX IF NOT EXISTS idx_follows_customer ON shop_follows(customer_id);
         CREATE INDEX IF NOT EXISTS idx_follows_store ON shop_follows(store_id);
+        -- Differentiators: price comparison + damadam (bargain offers)
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS damadam_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS damadam_min_pct INT NOT NULL DEFAULT 70;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS damadam_auto_accept_pct INT NOT NULL DEFAULT 0;
+        ALTER TABLE products ADD COLUMN IF NOT EXISTS damadam_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE products ADD COLUMN IF NOT EXISTS damadam_min_pct INT NOT NULL DEFAULT 0;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS offer_id INT;
+        CREATE TABLE IF NOT EXISTS offers (
+          id SERIAL PRIMARY KEY,
+          product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+          store_id INT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+          customer_id INT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          list_price INT NOT NULL, offer_price INT NOT NULL, current_price INT NOT NULL,
+          last_by TEXT NOT NULL DEFAULT 'customer',
+          status TEXT NOT NULL DEFAULT 'pending',
+          rounds INT NOT NULL DEFAULT 1,
+          message TEXT NOT NULL DEFAULT '', seller_message TEXT NOT NULL DEFAULT '',
+          variant_size TEXT NOT NULL DEFAULT '', variant_color TEXT NOT NULL DEFAULT '',
+          qty INT NOT NULL DEFAULT 1, order_id INT,
+          expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_offers_customer ON offers(customer_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_offers_store ON offers(store_id, created_at DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_active
+          ON offers(customer_id, product_id) WHERE status IN ('pending','countered');
       `);
       for (const d of ALL_DISTRICTS) {
         await p.query(
@@ -230,6 +257,26 @@ export async function ensureDb(): Promise<void> {
       for (const [name, [o, c]] of Object.entries(demoHours)) {
         await p.query("UPDATE stores SET open_time=$1, close_time=$2 WHERE is_demo=TRUE AND name=$3", [o, c, name]);
       }
+      // Demo comparison set (labelled demo stores): same/similar products in
+      // other demo shops so 'kacher dokane dam tulona' works out of the box.
+      const demoCompare: [string, string, number, number | null, string, string][] = [
+        ["কুমিল্লা খাদি হাউস (ডেমো)", "প্রিমিয়াম পাঞ্জাবি", 1350, 1650, "Fashion", "panjabi, premium, cotton"],
+        ["মিরপুর ফ্যাশন হাউস (ডেমো)", "খাদি পাঞ্জাবি", 1250, null, "Fashion", "panjabi, khadi"],
+        ["রাজশাহী ম্যাংগো পয়েন্ট (ডেমো)", "খাঁটি মধু ১ কেজি", 780, 900, "Grocery", "honey, modhu"],
+        ["ধানমন্ডি গ্যাজেট জোন (ডেমো)", "ভিটামিন সি সিরাম", 920, null, "Beauty", "serum, skincare"],
+        ["চট্টগ্রাম সি-ফুড বাজার (ডেমো)", "রুই মাছ ১ কেজি", 480, null, "Food", "rui, mach, fish"],
+        ["সিলেট টি বাজার (ডেমো)", "হিমসাগর আম ৫ কেজি", 980, null, "Food", "aam, mango, himsagor"],
+      ];
+      for (const [storeName, prodName, price, old, cat, tags] of demoCompare) {
+        await p.query(
+          `INSERT INTO products (store_id,name,price,old_price,category,description,stock,tags,damadam_enabled)
+           SELECT s.id,$2,$3,$4,$5,'ডেমো পণ্য — দাম তুলনা দেখার জন্য','in',$6,TRUE FROM stores s
+           WHERE s.is_demo=TRUE AND s.name=$1
+             AND NOT EXISTS (SELECT 1 FROM products p WHERE p.store_id=s.id AND p.name=$2)`,
+          [storeName, prodName, price, old, cat, tags]);
+      }
+      await p.query(`UPDATE products SET damadam_enabled=TRUE WHERE store_id IN (SELECT id FROM stores WHERE is_demo=TRUE)`);
+      await p.query(`UPDATE stores SET damadam_enabled=TRUE, damadam_min_pct=70 WHERE is_demo=TRUE`);
       const { rows } = await p.query("SELECT COUNT(*)::int AS c FROM stores");
       if (rows[0].c === 0) await seed(p);
     })().catch((e) => { global.__bmReady = undefined; throw e; });
@@ -493,3 +540,23 @@ export const planRankSql = (alias = "s") =>
   `CASE WHEN ${alias}.plan='pro' AND ${alias}.plan_expires_at>now() THEN 2
         WHEN ${alias}.plan='featured' AND ${alias}.plan_expires_at>now() THEN 1
         WHEN ${alias}.is_demo AND ${alias}.featured THEN 1 ELSE 0 END`;
+
+// ---- Price comparison: honest similar-product matching ----
+const SIM_STOP = new Set(["premium","প্রিমিয়াম","original","অরিজিনাল","new","নতুন","best","সেরা",
+  "kg","কেজি","gram","গ্রাম","gm","pcs","টি","টা","set","সেট","pack","প্যাক"]);
+export function productTokens(name: any, tags: any = ""): string[] {
+  const raw = `${name ?? ""} ${String(tags ?? "").replace(/,/g, " ")}`
+    .replace(/[০-৯]/g, (c) => String("০১২৩৪৫৬৭৮৯".indexOf(c))).toLowerCase();
+  return [...new Set(raw.replace(/[^\p{L}\p{N}]+/gu, " ").split(/\s+/)
+    .filter((t) => t.length >= 2 && !SIM_STOP.has(t)))];
+}
+export function similarityScore(a: any, b: any): number {
+  const ta = productTokens(a.name, a.tags), tb = productTokens(b.name, b.tags);
+  if (!ta.length || !tb.length) return 0;
+  const shared = ta.filter((t) => tb.includes(t));
+  const meaningful = shared.filter((t) => !/^\d+$/.test(t));
+  if (!meaningful.length) return 0;
+  return shared.length / Math.min(ta.length, tb.length);
+}
+export const damadamMinPct = (product: any, store: any) =>
+  Math.max(50, Math.min(100, product?.damadam_min_pct > 0 ? product.damadam_min_pct : (store?.damadam_min_pct ?? 70)));

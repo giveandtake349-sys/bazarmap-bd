@@ -127,6 +127,9 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   if (b.open_days !== undefined) { vals.push(cleanOpenDays(b.open_days)); fields.push(`open_days=$${vals.length}`); }
   if (b.announcement !== undefined) { vals.push(clean(b.announcement, 160)); fields.push(`announcement=$${vals.length}`); }
+  if (b.damadam_enabled !== undefined) { vals.push(!!b.damadam_enabled); fields.push(`damadam_enabled=$${vals.length}`); }
+  if (b.damadam_min_pct !== undefined) { vals.push(Math.max(50, Math.min(100, parseInt(b.damadam_min_pct) || 70))); fields.push(`damadam_min_pct=$${vals.length}`); }
+  if (b.damadam_auto_accept_pct !== undefined) { vals.push(Math.max(0, Math.min(100, parseInt(b.damadam_auto_accept_pct) || 0))); fields.push(`damadam_auto_accept_pct=$${vals.length}`); }
   if (b.upgrade_request !== undefined) {
     const plan = b.upgrade_request === "pro" ? "pro" : b.upgrade_request === "featured" ? "featured" : "";
     if (!plan) return NextResponse.json({ error: "Plan বেছে নিন" }, { status: 400 });

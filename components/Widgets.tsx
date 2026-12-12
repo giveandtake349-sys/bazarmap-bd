@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Product, bn, taka, CAT_EMOJI, compressImage, DIVISIONS, cleanPhoneInput, toAsciiDigits } from "@/lib/ui";
+import { Product, bn, taka, CAT_EMOJI, compressImage, DIVISIONS, cleanPhoneInput, toAsciiDigits, calcDelivery } from "@/lib/ui";
 
 // Shop profile logo (round) — real uploaded logo, else colored initial avatar.
 export function ShopLogo({ name, logo, color, size = 48, radius }: {
@@ -51,6 +51,13 @@ export function ProductCard({ p, onTap, fav, onFav }: {
         <div style={{ marginTop: 4 }}>
           <span className="price">{taka(p.price)}</span>
           {p.old_price && <span className="old-price">{taka(p.old_price)}</span>}
+        </div>
+        <div style={{ fontSize: 11, color: "#636366", fontWeight: 700, marginTop: 2 }}>
+          🚚 ডেলিভারিসহ মোট {taka(p.price + calcDelivery(
+            { district: p.store_district, delivery_same: p.store_delivery_same, delivery_other: p.store_delivery_other, free_above: p.store_free_above },
+            "courier", p.store_district || "", p.price))} থেকে
+          {p.damadam_enabled !== false && p.store_damadam_enabled !== false &&
+            <span className="pill pill-gold" style={{ marginLeft: 5 }}>🤝 দামাদামি হবে</span>}
         </div>
         <div style={{ margin: "6px 0 8px" }}>
           {p.stock === "in" && <span className="pill pill-green">স্টকে আছে</span>}
