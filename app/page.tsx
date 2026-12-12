@@ -331,7 +331,7 @@ export default function Home() {
   const compareGroups = useMemo(() => {
     if (!query.trim()) return [];
     const toks = (x: Product) => new Set(`${x.name} ${x.tags || ""}`.toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, " ").split(/\s+/).filter((t) => t.length >= 2 && !/^\d+$/.test(t)));
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").split(/\s+/).filter((t) => t.length >= 2 && !/^\d+$/.test(t)));
     const used = new Set<number>(); const groups: Product[][] = [];
     for (const x of filteredProducts) {
       if (used.has(x.id)) continue;
@@ -471,7 +471,7 @@ export default function Home() {
 
           {(() => {
             const tokens = (x: Product) => new Set(`${x.name} ${x.tags || ""}`.toLowerCase()
-              .replace(/[^\p{L}\p{N}]+/gu, " ").split(/\s+/).filter((t) => t.length >= 2));
+              .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").split(/\s+/).filter((t) => t.length >= 2));
             const comparePicks = products.filter((x) => products.some((y) =>
               y.id !== x.id && y.store_id !== x.store_id && y.category === x.category &&
               [...tokens(x)].some((t) => tokens(y).has(t) && !/^\d+$/.test(t)))).slice(0, 6);

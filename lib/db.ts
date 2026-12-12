@@ -351,7 +351,7 @@ const NAME_SUFFIXES = new Set(["shop","store","house","enterprise","enterprises"
 export function normalizeShopName(v: any): string {
   const tokens = String(v ?? "").toLowerCase()
     .replace(/\(\s*(ডেমো|demo)\s*\)/g, " ")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean)
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean)
     .filter((t) => !NAME_SUFFIXES.has(t));
   return tokens.join("");
 }
@@ -547,7 +547,7 @@ const SIM_STOP = new Set(["premium","প্রিমিয়াম","original",
 export function productTokens(name: any, tags: any = ""): string[] {
   const raw = `${name ?? ""} ${String(tags ?? "").replace(/,/g, " ")}`
     .replace(/[০-৯]/g, (c) => String("০১২৩৪৫৬৭৮৯".indexOf(c))).toLowerCase();
-  return [...new Set(raw.replace(/[^\p{L}\p{N}]+/gu, " ").split(/\s+/)
+  return [...new Set(raw.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").split(/\s+/)
     .filter((t) => t.length >= 2 && !SIM_STOP.has(t)))];
 }
 export function similarityScore(a: any, b: any): number {
