@@ -29,7 +29,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
      (SELECT COUNT(*)::int FROM reviews WHERE store_id=s.id) review_count,
      (SELECT COUNT(*)::int FROM shop_follows WHERE store_id=s.id) follower_count
      FROM stores s WHERE s.id<>$1 AND s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE) AND (s.district=$2 OR s.category=$3)
-     ORDER BY (s.district=$2) DESC, s.featured DESC, s.rating DESC LIMIT 6`,
+     ORDER BY (s.district=$2) DESC, (CASE WHEN s.plan='pro' AND s.plan_expires_at>now() THEN 2 WHEN s.plan='featured' AND s.plan_expires_at>now() THEN 1 WHEN s.is_demo AND s.featured THEN 1 ELSE 0 END) DESC, s.rating DESC LIMIT 6`,
     [sid, s.district, s.category])).rows.map((r: any) => ({ ...r, rating: Number(r.rating), ...liveFields(r) }));
   const stats = (await p.query(
     `SELECT (SELECT COUNT(*)::int FROM orders WHERE store_id=$1) orders,
@@ -127,6 +127,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   if (b.open_days !== undefined) { vals.push(cleanOpenDays(b.open_days)); fields.push(`open_days=$${vals.length}`); }
   if (b.announcement !== undefined) { vals.push(clean(b.announcement, 160)); fields.push(`announcement=$${vals.length}`); }
+  if (b.upgrade_request !== undefined) {
+    const plan = b.upgrade_request === "pro" ? "pro" : b.upgrade_request === "featured" ? "featured" : "";
+    if (!plan) return NextResponse.json({ error: "Plan বেছে নিন" }, { status: 400 });
+    vals.push(plan); fields.push(`plan_requested=$${vals.length}`);
+    fields.push(`plan_requested_at=now()`);
+  }
   if (b.live !== undefined) {
     // LIVE selling flag, auto-expires after 2 hours
     if (b.live) fields.push(`live_until=now() + interval '2 hours'`);

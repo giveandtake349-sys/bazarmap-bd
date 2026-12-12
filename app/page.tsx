@@ -6,7 +6,7 @@ import ProductSheet from "@/components/ProductSheet";
 import { ProductCard, DistrictGrid, ImageField, SkeletonCards, EmptyState, HeartBtn, VerificationFields, ShopLogo } from "@/components/Widgets";
 import {
   Store, Product, Order, bn, taka, TYPE_BN, CAT_BN, CATEGORIES, DISTRICTS,
-  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, isLiveNow, parseIntent, DAY_BN, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, toAsciiDigits, cleanPhoneInput, isValidBdPhone, loadCart, saveCart, CartItem, calcDelivery,
+  CAT_EMOJI, DIVISIONS, districtInfo, nearbyDistricts, ownerToken, isOpenNow, isLiveNow, parseIntent, DAY_BN, ORDER_STATUS_BN, DELIVERY_METHOD_BN, savedCustomer, Customer, authHeaders, OWNER_WHATSAPP, PLAN_INFO, toAsciiDigits, cleanPhoneInput, isValidBdPhone, loadCart, saveCart, CartItem, calcDelivery,
 } from "@/lib/ui";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
@@ -1507,6 +1507,47 @@ function MyStores({ onSelect, flash, reload, goAdd, goAccount }: {
                         </span>
                       )}</div>
                   )}
+                  {(() => {
+                    const plan = s.plan || "free";
+                    const exp = s.plan_expires_at ? new Date(s.plan_expires_at) : null;
+                    const daysLeft = exp ? Math.ceil((exp.getTime() - Date.now()) / 86400000) : null;
+                    const expired = plan === "free" && !!exp && exp.getTime() <= Date.now();
+                    return (
+                      <div className="card" style={{ background: "#F9F9FB", boxShadow: "none", padding: 12, marginTop: 11 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                          <b style={{ fontSize: 14 }}>💎 Plan: {PLAN_INFO[plan]?.name || "Free"}</b>
+                          <span className={`pill ${plan === "pro" ? "pill-gold" : plan === "featured" ? "pill-blue" : "pill-gray"}`}>
+                            {plan === "free" ? "Free" : `${bn(daysLeft ?? 0)} দিন বাকি`}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "#636366", fontWeight: 600, marginTop: 5, lineHeight: 1.6 }}>
+                          {expired
+                            ? "⚠️ আপনার plan-এর মেয়াদ শেষ — দোকান Free plan-এ ফিরে গেছে। Renew করতে নিচে request পাঠান।"
+                            : plan !== "free"
+                              ? `মেয়াদ শেষ: ${exp?.toLocaleDateString("bn-BD")}${daysLeft !== null && daysLeft <= 7 ? " — শীঘ্রই শেষ হবে, renew করে রাখুন!" : ""} · ${PLAN_INFO[plan].limit}`
+                              : "Featured (৳299/মাস): Map/Home/Search-এ আগে + ১০০ পণ্য। Pro (৳499/মাস): সবার আগে + সীমাহীন পণ্য। Commission নেই।"}
+                          {!s.doc_verified && plan === "free" && <><br />⭐ Featured/Pro-র জন্য আগে NID/Passport দিয়ে Level 2 Verified Pro হতে হবে।</>}
+                          {s.plan_requested && <><br />⏳ <b>{PLAN_INFO[s.plan_requested]?.name}</b> upgrade request পাঠানো হয়েছে — WhatsApp-এ bKash payment করে screenshot পাঠান, admin activate করবেন।</>}
+                        </div>
+                        <div style={{ display: "flex", gap: 7, marginTop: 10, flexWrap: "wrap" }}>
+                          {["featured", "pro"].filter((p) => p !== plan).map((p) => (
+                            <button key={p} className="btn btn-primary btn-sm" onClick={async () => {
+                              const r = await fetch(`/api/stores/${s.id}`, {
+                                method: "PATCH", headers: authHeaders(true),
+                                body: JSON.stringify({ upgrade_request: p }),
+                              });
+                              if (r.ok) { flash(true, `✔ ${PLAN_INFO[p].name} upgrade request পাঠানো হয়েছে — WhatsApp-এ payment করুন`); loadMine(); }
+                              else flash(false, "Request পাঠানো যায়নি");
+                            }}>⬆️ {PLAN_INFO[p].name} · {taka(PLAN_INFO[p].price)}/মাস</button>
+                          ))}
+                          <a className="btn btn-wa btn-sm" target="_blank" rel="noreferrer"
+                            href={`https://wa.me/${OWNER_WHATSAPP}?text=${encodeURIComponent(`আসসালামু আলাইকুম, আমার দোকান "${s.name}"-এর জন্য BazarMap BD plan upgrade করতে চাই। bKash নম্বর দিন।`)}`}>
+                            💬 WhatsApp-এ payment
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <div style={{ display: "flex", gap: 7, marginTop: 12, flexWrap: "wrap" }}>
                     <button className="btn btn-soft btn-sm" onClick={() => onSelect(s)}>দোকান দেখুন</button>
                     <button className="btn btn-sm" style={isLiveNow(s)
@@ -2080,9 +2121,9 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
   }
 
   const plans = [
-    { name: "Free", price: 0, features: ["Map-এ দোকানের pin", "Shop page ও পণ্য", "অর্ডার ও WhatsApp button", "Seller dashboard ও রিভিউ"], hot: false },
-    { name: "Featured Pin", price: 299, features: ["এলাকায় সবার উপরে দোকান", "⭐ Featured badge (Level 2 Verified Pro লাগবে)", "বেশি ক্রেতার চোখে পড়ুন", "Free-র সব সুবিধা"], hot: true },
-    { name: "Pro Shop", price: 499, features: ["✔ Verified Pro badge (NID/Passport যাচাই)", "সবার আগে search result", "Featured Pin-এর সব সুবিধা", "Priority support"], hot: false },
+    { name: "Free", price: 0, features: ["Map-এ logo + দোকানের নাম", "Shop page, অর্ডার, WhatsApp button", "৩০টি পর্যন্ত পণ্য", "Seller dashboard ও রিভিউ", "কোনো commission নেই"], hot: false },
+    { name: "Featured", price: 299, features: ["Map, Home ও Search-এ Free দোকানের আগে", "⭐ Featured badge", "১০০টি পর্যন্ত পণ্য", "Free-র সব সুবিধা", "Level 2 Verified Pro লাগবে (NID/Passport)"], hot: true },
+    { name: "Pro Shop", price: 499, features: ["সবার সবার আগে — Featured-এরও উপরে", "👑 Pro badge + Verified Pro", "সীমাহীন পণ্য", "Featured-এর সব সুবিধা", "Priority support"], hot: false },
   ];
 
   return (
@@ -2160,11 +2201,21 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
               {p.features.map((f) => <div key={f} style={{ padding: "3px 0", color: "#3A3A3C", fontSize: 14 }}><span className="check">✔</span>{f}</div>)}
               {p.price > 0 && (
                 <a className="btn btn-wa" style={{ display: "flex", marginTop: 12 }}
-                   href={`https://wa.me/8801700000000?text=${encodeURIComponent(`আসসালামু আলাইকুম, BazarMap BD-তে ${p.name} plan নিতে চাই।`)}`}
-                   target="_blank" rel="noreferrer">WhatsApp-এ যোগাযোগ করে upgrade করুন</a>
+                   href={`https://wa.me/${OWNER_WHATSAPP}?text=${encodeURIComponent(`আসসালামু আলাইকুম, BazarMap BD-তে ${p.name} plan (${p.price} টাকা/মাস) নিতে চাই। bKash নম্বর দিন।`)}`}
+                   target="_blank" rel="noreferrer">💬 WhatsApp-এ upgrade করুন</a>
               )}
             </div>
           ))}
+          <div className="card" style={{ marginTop: 4 }}>
+            <h3 style={{ marginTop: 0, fontSize: 16 }}>💳 Payment কিভাবে করবেন</h3>
+            <p style={{ color: "#3A3A3C", margin: 0, fontSize: 14, lineHeight: 1.65 }}>
+              ১. Dashboard থেকে <b>Upgrade</b> request পাঠান অথবা WhatsApp করুন।<br />
+              ২. Admin bKash নম্বর দিবেন — সেখানে plan-এর টাকা পাঠিয়ে screenshot পাঠান।<br />
+              ৩. Admin plan activate করলেই ৩০ দিনের জন্য সুবিধা চালু। মেয়াদ শেষ হলে
+              নিজে থেকেই Free plan-এ ফিরে যাবে, আবার payment করলেই renew হবে।<br />
+              <b>বিক্রিতে কোনো commission নেই</b> — শুধু মাসিক subscription।
+            </p>
+          </div>
           <div className="card" style={{ marginTop: 4 }}>
             <h3 style={{ marginTop: 0, fontSize: 16 }}>✔ Verified badge মানে কী?</h3>
             <p style={{ color: "#3A3A3C", margin: 0, fontSize: 14, lineHeight: 1.55 }}>
@@ -2293,6 +2344,43 @@ function More({ flash, favStores, favProducts, onToggleFav, onSelectStore, onSel
                   ))}
                 </div>
               </>
+            )}
+            {admin.stores.filter((s: any) => s.plan_requested).length > 0 && (
+              <>
+                <h3 style={{ fontSize: 14.5, margin: "16px 0 8px" }}>💎 Plan upgrade request</h3>
+                <div style={{ display: "grid", gap: 10 }}>
+                  {admin.stores.filter((s: any) => s.plan_requested).map((s: any) => (
+                    <div key={s.id} className="card" style={{ background: "#EEF6FF", boxShadow: "none", padding: 12 }}>
+                      <b>{s.name}</b> — <b>{PLAN_INFO[s.plan_requested]?.name}</b> ({taka(PLAN_INFO[s.plan_requested]?.price || 0)}/মাস)
+                      <div style={{ color: "#636366", fontSize: 12.5, fontWeight: 600, marginTop: 4 }}>
+                        WhatsApp {s.whatsapp} · {s.doc_verified ? "⭐ Level 2 verified" : "⚠️ Level 2 verified নয় — আগে NID/Passport যাচাই করুন"}
+                        {" "}· bKash payment পেলেই activate করুন
+                      </div>
+                      <div style={{ display: "flex", gap: 7, marginTop: 9, flexWrap: "wrap" }}>
+                        <button className="btn btn-wa btn-sm" onClick={async () => {
+                          const r = await fetch("/api/admin", {
+                            method: "POST", headers: { "Content-Type": "application/json", "x-admin-key": adminKey },
+                            body: JSON.stringify({ store_id: s.id, action: "activate_plan", plan: s.plan_requested, days: 30 }),
+                          });
+                          const d = await r.json().catch(() => ({}));
+                          flash(r.ok, r.ok ? "✔ Plan activate হয়েছে (৩০ দিন)" : d.error || "Activate করা যায়নি"); loadAdmin();
+                        }}>✔ Payment পেয়েছি — ৩০ দিন activate</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {admin.stores.filter((s: any) => s.plan && s.plan !== "free").length > 0 && (
+              <div style={{ marginTop: 14, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {admin.stores.filter((s: any) => s.plan && s.plan !== "free").map((s: any) => (
+                  <span key={s.id} className="pill pill-gold">
+                    💎 {s.name} · {PLAN_INFO[s.plan]?.name} · শেষ {s.plan_expires_at ? new Date(s.plan_expires_at).toLocaleDateString("bn-BD") : "—"}
+                    <button style={{ border: 0, background: "none", fontWeight: 800, cursor: "pointer", color: "#B00020" }}
+                      onClick={() => act(s.id, "cancel_plan")}>✕</button>
+                  </span>
+                ))}
+              </div>
             )}
             {admin.stores.filter((s: any) => s.pending_name).length > 0 && (
               <>

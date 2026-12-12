@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, customerFromToken, claimDeviceData, liveFields, normBdPhone, validTime, cleanOpenDays } from "@/lib/db";
+import { pool, ensureDb, hash, rateLimit, clientIp, CATEGORIES, TYPES, validImage, validateVerification, resolveDistrict, customerFromToken, claimDeviceData, liveFields, normBdPhone, validTime, cleanOpenDays, effectivePlan, planRankSql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -7,7 +7,7 @@ const storeOut = (r: any) => ({
   id: r.id, name: r.name, type: r.type, category: r.category, district: r.district, area: r.area, address: r.address ?? '', email: r.email ?? '',
   whatsapp: r.whatsapp, facebook: r.facebook, description: r.description, hours: r.hours,
   delivery_area: r.delivery_area, delivery_charge: r.delivery_charge,
-  lat: r.lat, lng: r.lng, color: r.color, verified: r.verified, featured: r.featured,
+  lat: r.lat, lng: r.lng, color: r.color, verified: r.verified, featured: effectivePlan(r) !== "free", plan: effectivePlan(r), plan_expires_at: r.plan_expires_at ?? null, plan_requested: r.plan_requested ?? "",
   hidden: r.hidden, is_demo: r.is_demo, rating: Number(r.rating),
   product_count: r.product_count ?? 0, review_count: r.review_count ?? 0,
   product_names: r.product_names ?? "",
@@ -50,7 +50,7 @@ export async function GET(req: Request) {
      (SELECT COUNT(*)::int FROM orders WHERE store_id=s.id) order_count,
      (SELECT COUNT(*)::int FROM shop_follows WHERE store_id=s.id) follower_count,
      COALESCE((SELECT SUM(sold_count)::int FROM products WHERE store_id=s.id),0) sold_count
-     FROM stores s WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE) ORDER BY s.featured DESC, s.rating DESC, s.created_at DESC LIMIT 500`);
+     FROM stores s WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE) ORDER BY ${planRankSql()} DESC, s.rating DESC, s.created_at DESC LIMIT 500`);
   return NextResponse.json({ stores: rows.map(storeOut) });
 }
 

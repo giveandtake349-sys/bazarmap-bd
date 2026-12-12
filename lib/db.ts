@@ -67,6 +67,10 @@ export async function ensureDb(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         -- additive upgrade: images + counters on stores
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ;
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan_requested TEXT NOT NULL DEFAULT '';
+        ALTER TABLE stores ADD COLUMN IF NOT EXISTS plan_requested_at TIMESTAMPTZ;
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS fb_page_name TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS trade_name TEXT NOT NULL DEFAULT '';
         ALTER TABLE stores ADD COLUMN IF NOT EXISTS name_match BOOLEAN NOT NULL DEFAULT TRUE;
@@ -468,3 +472,22 @@ export const cleanOpenDays = (v: any) => {
   const days = [...new Set(String(v ?? "").split(",").map((x) => parseInt(x)).filter((d) => d >= 0 && d <= 6))];
   return days.length ? days.sort().join(",") : "0,1,2,3,4,5,6";
 };
+
+// Subscription plans (income model: subscription only, no commission)
+export const PLANS = {
+  free: { price: 0, productLimit: 30 },
+  featured: { price: 299, productLimit: 100 },
+  pro: { price: 499, productLimit: 100000 },
+} as const;
+export type PlanKey = keyof typeof PLANS;
+export function effectivePlan(r: any): PlanKey {
+  if (r?.is_demo) return r.featured ? "featured" : "free";
+  const p = r?.plan;
+  if ((p === "featured" || p === "pro") && r.plan_expires_at &&
+      new Date(r.plan_expires_at).getTime() > Date.now()) return p;
+  return "free";
+}
+export const planRankSql = (alias = "s") =>
+  `CASE WHEN ${alias}.plan='pro' AND ${alias}.plan_expires_at>now() THEN 2
+        WHEN ${alias}.plan='featured' AND ${alias}.plan_expires_at>now() THEN 1
+        WHEN ${alias}.is_demo AND ${alias}.featured THEN 1 ELSE 0 END`;

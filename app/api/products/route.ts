@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { pool, ensureDb, rateLimit, clientIp, CATEGORIES, validImage, canManageStore } from "@/lib/db";
+import { pool, ensureDb, rateLimit, clientIp, CATEGORIES, validImage, canManageStore, planRankSql, effectivePlan, PLANS } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 const clean = (v: any, max: number) => String(v ?? "").trim().slice(0, max);
@@ -16,12 +16,12 @@ export async function GET(req: Request) {
   const orderBy = sort === "price_low" ? "p.price ASC"
     : sort === "price_high" ? "p.price DESC"
     : sort === "rating" ? "s.rating DESC, p.sold_count DESC"
-    : sort === "popular" ? "p.sold_count DESC, s.featured DESC"
-    : "s.featured DESC, p.created_at DESC";
+    : sort === "popular" ? `p.sold_count DESC, ${planRankSql()} DESC`
+    : `${planRankSql()} DESC, p.created_at DESC`;
   const { rows } = await pool().query(
     `SELECT p.*, s.name AS store_name, s.district AS store_district, s.area AS store_area,
      s.color AS store_color, s.whatsapp AS store_whatsapp, s.delivery_charge AS store_delivery_charge, s.delivery_same AS store_delivery_same, s.delivery_other AS store_delivery_other, s.free_above AS store_free_above, s.advance_required AS store_advance_required,
-     s.is_demo AS store_is_demo, s.category AS store_category, s.logo_url AS store_logo_url, s.rating AS store_rating, s.verified AS store_verified
+     s.is_demo AS store_is_demo, s.plan AS store_plan, s.plan_expires_at AS store_plan_expires_at, s.category AS store_category, s.logo_url AS store_logo_url, s.rating AS store_rating, s.verified AS store_verified
      FROM products p JOIN stores s ON s.id=p.store_id
      WHERE s.hidden=FALSE AND (s.verification_status='verified' OR s.is_demo=TRUE)
        AND ($1='' OR p.category=$1 OR s.category=$1)
@@ -47,6 +47,12 @@ export async function POST(req: Request) {
   }
   if (rows[0].verification_status === "rejected") {
     return NextResponse.json({ error: "Verification rejected — তথ্য ঠিক করে আবার জমা দিন, approve হলে পণ্য যোগ করতে পারবেন।", code: "rejected" }, { status: 403 });
+  }
+  const plan = effectivePlan(rows[0]);
+  const limit = PLANS[plan].productLimit;
+  const cnt = (await pool().query("SELECT COUNT(*)::int AS c FROM products WHERE store_id=$1", [sid])).rows[0].c;
+  if (!rows[0].is_demo && cnt >= limit) {
+    return NextResponse.json({ error: `আপনার ${plan === "free" ? "Free" : plan} plan-এ সর্বোচ্চ ${limit}টি পণ্য রাখা যায়। বেশি পণ্যের জন্য Featured (৳299/মাস) বা Pro (৳499/মাস) plan নিন — dashboard থেকে Upgrade করুন।`, code: "plan_limit" }, { status: 403 });
   }
   if (!(await rateLimit(clientIp(req), "create_product", 30))) {
     return NextResponse.json({ error: "অনেক বেশি চেষ্টা — পরে আবার চেষ্টা করুন" }, { status: 429 });

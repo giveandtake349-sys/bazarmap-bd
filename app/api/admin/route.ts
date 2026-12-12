@@ -31,7 +31,7 @@ export async function GET(req: Request) {
      FROM districts d LEFT JOIN stores s ON s.district_id=d.id
      GROUP BY d.id ORDER BY stores DESC, d.name_bn`)).rows;
   const stores = (await p.query(
-    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.facebook,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,s.verification_status,s.verify_path,s.verify_name,s.doc_type,s.doc_last4,s.doc_photo,s.fb_followers,s.bkash,s.agreement,s.reject_reason,s.verification_level,s.doc_verified,s.trade_license,s.trade_photo,s.fb_page_name,s.trade_name,s.name_match,s.pending_name,
+    `SELECT s.id,s.name,s.type,s.category,s.district,s.area,s.whatsapp,s.facebook,s.verified,s.featured,s.hidden,s.is_demo,s.created_at,s.views,s.wa_clicks,s.call_clicks,s.verification_status,s.verify_path,s.verify_name,s.doc_type,s.doc_last4,s.doc_photo,s.fb_followers,s.bkash,s.agreement,s.reject_reason,s.verification_level,s.doc_verified,s.trade_license,s.trade_photo,s.fb_page_name,s.trade_name,s.name_match,s.pending_name,s.plan,s.plan_expires_at,s.plan_requested,s.plan_requested_at,
      (SELECT COUNT(*)::int FROM orders WHERE store_id=s.id) order_count,
      (SELECT COUNT(*)::int FROM reports WHERE store_id=s.id) report_count,
      (SELECT COUNT(*)::int FROM products WHERE store_id=s.id) product_count
@@ -72,8 +72,48 @@ export async function POST(req: Request) {
       [sid, b.action === "approve_verify_override" ? `Admin override: ${reason}` : ""]);
     return NextResponse.json({ ok: true });
   }
+  if (b.action === "activate_plan") {
+    const plan = b.plan === "pro" ? "pro" : b.plan === "featured" ? "featured" : "";
+    if (!plan) return NextResponse.json({ error: "Plan বেছে নিন (featured/pro)" }, { status: 400 });
+    const days = Math.max(0, Math.min(365, parseInt(b.days) || 30));
+    const cur = (await pool().query("SELECT doc_verified,is_demo FROM stores WHERE id=$1", [sid])).rows[0];
+    if (!cur) return NextResponse.json({ error: "দোকান পাওয়া যায়নি" }, { status: 404 });
+    if (!cur.doc_verified && !cur.is_demo) {
+      return NextResponse.json({ error: "Featured/Pro শুধু Level 2 Verified Pro (NID/Passport verified) দোকানের জন্য" }, { status: 400 });
+    }
+    const r = await pool().query(
+      `UPDATE stores SET plan=$2, plan_expires_at=now() + ($3 || ' days')::interval,
+       featured=TRUE, plan_requested='' WHERE id=$1 RETURNING plan,plan_expires_at`,
+      [sid, plan, String(days)]);
+    return NextResponse.json({ ok: true, ...r.rows[0] });
+  }
+  if (b.action === "cancel_plan") {
+    await pool().query(
+      "UPDATE stores SET plan='free', plan_expires_at=NULL, featured=FALSE, plan_requested='' WHERE id=$1", [sid]);
+    return NextResponse.json({ ok: true });
+  }
   if (b.action === "approve_rename" || b.action === "reject_rename") {
-    if (b.action === "approve_rename") {
+    if (b.action === "activate_plan") {
+    const plan = b.plan === "pro" ? "pro" : b.plan === "featured" ? "featured" : "";
+    if (!plan) return NextResponse.json({ error: "Plan বেছে নিন (featured/pro)" }, { status: 400 });
+    const days = Math.max(0, Math.min(365, parseInt(b.days) || 30));
+    const cur = (await pool().query("SELECT doc_verified,is_demo FROM stores WHERE id=$1", [sid])).rows[0];
+    if (!cur) return NextResponse.json({ error: "দোকান পাওয়া যায়নি" }, { status: 404 });
+    if (!cur.doc_verified && !cur.is_demo) {
+      return NextResponse.json({ error: "Featured/Pro শুধু Level 2 Verified Pro (NID/Passport verified) দোকানের জন্য" }, { status: 400 });
+    }
+    const r = await pool().query(
+      `UPDATE stores SET plan=$2, plan_expires_at=now() + ($3 || ' days')::interval,
+       featured=TRUE, plan_requested='' WHERE id=$1 RETURNING plan,plan_expires_at`,
+      [sid, plan, String(days)]);
+    return NextResponse.json({ ok: true, ...r.rows[0] });
+  }
+  if (b.action === "cancel_plan") {
+    await pool().query(
+      "UPDATE stores SET plan='free', plan_expires_at=NULL, featured=FALSE, plan_requested='' WHERE id=$1", [sid]);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "approve_rename") {
       await pool().query(
         "UPDATE stores SET name=pending_name, pending_name='', name_match=TRUE WHERE id=$1 AND pending_name<>''", [sid]);
     } else {

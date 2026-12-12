@@ -16,6 +16,7 @@ export type Store = {
   open_time?: string; close_time?: string; open_days?: string; announcement?: string;
   live_until?: string | null; open_now?: boolean; is_live?: boolean; follower_count?: number;
   sold_count?: number;
+  plan?: string; plan_expires_at?: string | null; plan_requested?: string;
 };
 export type Product = {
   id: number; store_id: number; name: string; price: number; old_price: number | null;
@@ -259,4 +260,12 @@ export const isValidBdPhone = (v: any) => {
   let d = toAsciiDigits(v).replace(/[^\d]/g, "");
   if (/^1[3-9]\d{8}$/.test(d)) d = "0" + d;
   return /^8801[3-9]\d{8}$/.test(d) || /^01[3-9]\d{8}$/.test(d);
+};
+
+// Owner WhatsApp for plan upgrades — CHANGE THIS ONE PLACE when owner gives real number.
+export const OWNER_WHATSAPP = "8801700000000";
+export const PLAN_INFO: Record<string, { name: string; price: number; limit: string }> = {
+  free: { name: "Free", price: 0, limit: "৩০টি পণ্য" },
+  featured: { name: "Featured", price: 299, limit: "১০০টি পণ্য" },
+  pro: { name: "Pro Shop", price: 499, limit: "সীমাহীন পণ্য" },
 };
